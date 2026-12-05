@@ -94,7 +94,7 @@ jobs:
           # and the APK list from the GitLab release instead of GitHub's.
           MORPHE_PLATFORM: gitlab
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_PROJECT_ID: "87288318" # Could use ${{ secrets.GITHUB_PROJECTID }} instead
+          GITLAB_PROJECT_ID: "88812153" # Could use ${{ secrets.GITHUB_PROJECTID }} instead
         run: |
           python scripts/check_app_updates.py
 
@@ -214,8 +214,10 @@ jobs:
           SOURCE: ${{ matrix.source }}
         run: |
           mkdir -p build_records
-          # Record every produced APK so manifest can map (app, source, arch) -> filename
-          for apk in *.apk; do
+          # Record every produced APK so manifest can map (app, source, arch) -> filename.
+          # Scope the glob to this app: patch sources also unpack tool APKs
+          # (e.g. hush-unpacker-*.apk) into the same directory.
+          for apk in "${APP_NAME}"-*.apk; do
             [ -e "$apk" ] || continue
             # record_build.py now detects arch from filename automatically
             APK_PATH="$apk" python scripts/record_build.py || true
@@ -227,7 +229,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: apk-${{ matrix.app_name }}-${{ matrix.source }}
-          path: "*.apk"
+          path: "${{ matrix.app_name }}-*.apk"
+          if-no-files-found: ignore
 
       - name: Upload Build Records
         if: always()
@@ -346,7 +349,7 @@ jobs:
         if: steps.check-apks.outputs.skip_release == 'false' && steps.gitlab-token.outputs.available == 'true'
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_PROJECT_ID: "87288318" # Could use ${{ secrets.GITHUB_PROJECTID }} instead
+          GITLAB_PROJECT_ID: "88812153" # Could use ${{ secrets.GITHUB_PROJECTID }} instead
         run: |
           if [ -z "$GITLAB_TOKEN" ]; then
             echo "GITLAB_TOKEN secret is not set on this repo."
@@ -364,7 +367,7 @@ jobs:
         if: always() && steps.check-apks.outputs.skip_release == 'false' && steps.gitlab-token.outputs.available == 'true'
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_PROJECT_ID: "87288318"
+          GITLAB_PROJECT_ID: "88812153"
         run: |
           # Safety net for the 2026-10-09 / 2026-10-22 failure mode: if the
           # publish step died after the tag move, GitLab is left with the tag
