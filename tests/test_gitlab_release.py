@@ -13,6 +13,7 @@ Run with: python tests/test_gitlab_release.py
 
 import importlib.util
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -207,6 +208,226 @@ def test_publish_is_incremental_and_prunes_only_superseded():
         assert "hush-unpacker-0.25.0.apk" not in created
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+_PROJECT = {
+    "path_with_namespace": "Grininja/community-builds",
+    "permissions": {
+        "project_access": {"access_level": 30},
+        "group_access": None,
+    },
+}
+
+
+def test_publish_access_problem_names_reporter_and_read_scope():
+    problem = gitlab_api.publish_access_problem(
+        {"username": "reader"},
+        {"scopes": ["read_api"]},
+        {
+            "path_with_namespace": "Grininja/community-builds",
+            "permissions": {
+                "project_access": {"access_level": 20},
+                "group_access": None,
+            },
+        },
+        "88812153",
+    )
+    assert problem is not None
+    assert "Reporter" in problem
+    assert "read_api" in problem
+    assert "Grininja/community-builds" in problem
+    assert "Developer" in problem
+
+
+def test_publish_access_problem_names_wrong_project_token():
+    problem = gitlab_api.publish_access_problem(
+        {"username": "project_87288318_bot_abc"},
+        {"scopes": ["api"]},
+        {
+            "path_with_namespace": "Grininja/community-builds",
+            "permissions": {"project_access": None, "group_access": None},
+        },
+        "88812153",
+    )
+    assert problem is not None
+    assert "87288318" in problem
+    assert "not a member" in problem
+
+
+def test_publish_access_problem_allows_developer_with_api_scope():
+    assert gitlab_api.publish_access_problem(
+        {"username": "project_88812153_bot_abc"},
+        {"scopes": ["api"]},
+        _PROJECT,
+        "88812153",
+    ) is None
+
+
+def test_publish_access_problem_allows_group_maintainer():
+    project = {
+        "path_with_namespace": "Grininja/community-builds",
+        "permissions": {
+            "project_access": None,
+            "group_access": {"access_level": 40},
+        },
+    }
+    assert gitlab_api.publish_access_problem(
+        {"username": "builder"},
+        {"scopes": ["api", "read_api"]},
+        project,
+        "88812153",
+    ) is None
+
+
+def test_publish_access_problem_ignores_empty_scope_list():
+    # Fine-grained tokens can return an empty classic scope list. Don't treat
+    # that as proof the token cannot write.
+    assert gitlab_api.publish_access_problem(
+        {"username": "builder"},
+        {"scopes": []},
+        _PROJECT,
+        "88812153",
+    ) is None
+
+
+def test_publish_access_problem_missing_permissions_is_inconclusive():
+    assert gitlab_api.publish_access_problem(
+        {"username": "builder"},
+        None,
+        {"path_with_namespace": "Grininja/community-builds"},
+        "88812153",
+    ) is None
+
+
+def _capable_responses(calls, put_status=201, put_text=""):
+    def instance(method, path, **kwargs):
+        calls.append(("instance", method, path))
+        if path == "/user":
+            return FakeResponse(200, {"username": "project_88812153_bot_abc"})
+        if path == "/personal_access_tokens/self":
+            return FakeResponse(200, {"scopes": ["api"]})
+        raise AssertionError(path)
+
+    def project_api(method, path, **kwargs):
+        calls.append(("project", method, path))
+        if method == "GET" and path == "":
+            return FakeResponse(200, _PROJECT)
+        if method == "PUT":
+            response = FakeResponse(put_status, {})
+            response.text = put_text
+            return response
+        raise AssertionError((method, path))
+
+    return instance, project_api
+
+
+def test_upload_stops_before_put_when_token_cannot_publish():
+    gitlab_api._reset_publish_access_cache()
+    calls = []
+
+    def instance(method, path, **kwargs):
+        calls.append(("instance", method, path))
+        if path == "/user":
+            return FakeResponse(200, {"username": "reader"})
+        if path == "/personal_access_tokens/self":
+            return FakeResponse(200, {"scopes": ["read_api"]})
+        raise AssertionError(path)
+
+    def project_api(method, path, **kwargs):
+        calls.append(("project", method, path))
+        assert method == "GET" and path == ""
+        return FakeResponse(200, {
+            "path_with_namespace": "Grininja/community-builds",
+            "permissions": {
+                "project_access": {"access_level": 20},
+                "group_access": None,
+            },
+        })
+
+    apk = Path("/tmp/gl-upload-denied.apk")
+    apk.write_bytes(b"apk")
+    try:
+        with mock.patch.dict(os.environ, {"GITLAB_TOKEN": "t", "GITLAB_PROJECT_ID": "88812153"}), \
+             mock.patch.object(gitlab_api, "instance_api", instance), \
+             mock.patch.object(gitlab_api, "api", project_api):
+            try:
+                gitlab_api.upload_package_file(apk)
+            except RuntimeError as exc:
+                text = str(exc)
+            else:
+                raise AssertionError("upload should have failed before PUT")
+        assert "Reporter" in text
+        assert "read_api" in text
+        assert not any(method == "PUT" for _, method, _ in calls)
+    finally:
+        apk.unlink(missing_ok=True)
+        gitlab_api._reset_publish_access_cache()
+
+
+def test_upload_puts_when_token_can_publish():
+    gitlab_api._reset_publish_access_cache()
+    calls = []
+    instance, project_api = _capable_responses(calls)
+    apk = Path("/tmp/gl-upload-ok.apk")
+    apk.write_bytes(b"apk")
+    try:
+        with mock.patch.dict(os.environ, {"GITLAB_TOKEN": "t", "GITLAB_PROJECT_ID": "88812153"}), \
+             mock.patch.object(gitlab_api, "instance_api", instance), \
+             mock.patch.object(gitlab_api, "api", project_api):
+            url = gitlab_api.upload_package_file(apk)
+        assert url.endswith("/packages/generic/morphe-apks/latest/gl-upload-ok.apk")
+        assert ("project", "PUT", "/packages/generic/morphe-apks/latest/gl-upload-ok.apk") in calls
+    finally:
+        apk.unlink(missing_ok=True)
+        gitlab_api._reset_publish_access_cache()
+
+
+def test_upload_403_explains_protection_when_token_looks_allowed():
+    gitlab_api._reset_publish_access_cache()
+    calls = []
+    instance, project_api = _capable_responses(
+        calls, put_status=403, put_text='{"message":"403 Forbidden"}')
+    apk = Path("/tmp/gl-upload-403.apk")
+    apk.write_bytes(b"apk")
+    try:
+        with mock.patch.dict(os.environ, {"GITLAB_TOKEN": "t", "GITLAB_PROJECT_ID": "88812153"}), \
+             mock.patch.object(gitlab_api, "instance_api", instance), \
+             mock.patch.object(gitlab_api, "api", project_api):
+            try:
+                gitlab_api.upload_package_file(apk)
+            except RuntimeError as exc:
+                text = str(exc)
+            else:
+                raise AssertionError("403 should fail the upload")
+        assert "403 Forbidden" in text
+        assert "Protected packages" in text
+        assert "Developer" in text
+    finally:
+        apk.unlink(missing_ok=True)
+        gitlab_api._reset_publish_access_cache()
+
+
+def test_upload_continues_when_permission_probe_fails():
+    gitlab_api._reset_publish_access_cache()
+
+    def boom(method, path, **kwargs):
+        raise RuntimeError("network down")
+
+    def project_api(method, path, **kwargs):
+        assert method == "PUT"
+        return FakeResponse(201, {})
+
+    apk = Path("/tmp/gl-upload-probe-fail.apk")
+    apk.write_bytes(b"apk")
+    try:
+        with mock.patch.dict(os.environ, {"GITLAB_TOKEN": "t", "GITLAB_PROJECT_ID": "88812153"}), \
+             mock.patch.object(gitlab_api, "instance_api", boom), \
+             mock.patch.object(gitlab_api, "api", project_api):
+            url = gitlab_api.upload_package_file(apk)
+        assert url.endswith("gl-upload-probe-fail.apk")
+    finally:
+        apk.unlink(missing_ok=True)
+        gitlab_api._reset_publish_access_cache()
 
 
 def main():

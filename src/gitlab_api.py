@@ -9,11 +9,15 @@ GitHub 'latest' release flow:
   ``latest`` Release is created/updated with asset links pointing at the
   package files.
 
-Auth: ``GITLAB_RELEASE_TOKEN`` (project access token with ``api`` scope).
-Project: ``CI_PROJECT_ID`` (auto-provided by GitLab CI).
+Auth: ``GITLAB_RELEASE_TOKEN`` (project access token with the ``api`` scope
+and the Developer, Maintainer, or Owner role). A Guest/Reporter token, or one
+with only ``read_api``, can read this public project and still gets HTTP 403
+on package upload.
+Project: ``CI_PROJECT_ID`` (auto-provided by GitLab CI) or ``GITLAB_PROJECT_ID``.
 """
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -51,8 +55,7 @@ def _headers() -> Dict[str, str]:
     return {"PRIVATE-TOKEN": token}
 
 
-def api(method: str, path: str, **kwargs: Any) -> requests.Response:
-    url = f"{_base()}/projects/{_project()}{path}"
+def _request(method: str, url: str, **kwargs: Any) -> requests.Response:
     headers = _headers()
     headers.update(kwargs.pop("headers", {}))
     last_exc = None
@@ -61,7 +64,10 @@ def api(method: str, path: str, **kwargs: Any) -> requests.Response:
             r = requests.request(method, url, headers=headers, timeout=120, **kwargs)
             if r.status_code in RETRYABLE_STATUS and attempt < MAX_RETRIES - 1:
                 wait = (attempt + 1) * 10
-                _log.warning(f"GitLab {r.status_code} on {method} {path}, retrying in {wait}s (attempt {attempt+1})")
+                _log.warning(
+                    f"GitLab {r.status_code} on {method} {url}, retrying in {wait}s "
+                    f"(attempt {attempt + 1})"
+                )
                 time.sleep(wait)
                 continue
             return r
@@ -69,14 +75,191 @@ def api(method: str, path: str, **kwargs: Any) -> requests.Response:
             last_exc = e
             if attempt < MAX_RETRIES - 1:
                 wait = (attempt + 1) * 10
-                _log.warning(f"GitLab network error on {method} {path}: {e}, retrying in {wait}s")
+                _log.warning(f"GitLab network error on {method} {url}: {e}, retrying in {wait}s")
                 time.sleep(wait)
                 continue
             raise
-    # Should not reach here, but just in case
     if last_exc:
         raise last_exc
     return r
+
+
+def api(method: str, path: str, **kwargs: Any) -> requests.Response:
+    return _request(method, f"{_base()}/projects/{_project()}{path}", **kwargs)
+
+
+def instance_api(method: str, path: str, **kwargs: Any) -> requests.Response:
+    """Call a GitLab API path that is not under ``/projects/:id``."""
+    if not path.startswith("/"):
+        path = "/" + path
+    return _request(method, f"{_base()}{path}", **kwargs)
+
+
+# Developer (30) is the minimum role that can push to the package registry.
+_MIN_PUBLISH_ACCESS = 30
+_ROLE_NAMES = {
+    0: "not a member",
+    10: "Guest",
+    20: "Reporter",
+    30: "Developer",
+    40: "Maintainer",
+    50: "Owner",
+}
+_WRITE_SCOPES = {"api", "write_package_registry"}
+_PROJECT_BOT = re.compile(r"project_(\d+)_bot")
+_UNCHECKED = object()
+_publish_block_reason: Any = _UNCHECKED
+
+_UPLOAD_403_HINT = (
+    "GitLab authenticated the token and then refused the upload. "
+    "Reads of this project still succeed for a Guest or Reporter, and for a token "
+    "whose only scope is read_api, because the project is public. "
+    "Publishing a package requires the Developer role or higher and the api scope. "
+    "A package protection rule (Settings → Packages and registries → Protected packages) "
+    "also returns 403 when the token's role is below that rule's minimum access level "
+    "for push. Deploy tokens cannot push a protected package."
+)
+
+
+def _reset_publish_access_cache() -> None:
+    global _publish_block_reason
+    _publish_block_reason = _UNCHECKED
+
+
+def _member_access_level(project: Optional[Dict[str, Any]]) -> Optional[int]:
+    """Highest project/group access level, or 0 when the payload says non-member.
+
+    Returns None when the payload does not include a permissions block (the
+    anonymous project view), so a missing field is not treated as a refusal.
+    """
+    if not project or "permissions" not in project:
+        return None
+    perms = project.get("permissions") or {}
+    levels: List[int] = []
+    explicit = False
+    for key in ("project_access", "group_access"):
+        if key not in perms:
+            continue
+        explicit = True
+        block = perms.get(key)
+        if isinstance(block, dict) and block.get("access_level") is not None:
+            levels.append(int(block["access_level"]))
+    if levels:
+        return max(levels)
+    if explicit:
+        return 0
+    return None
+
+
+def publish_access_problem(
+    user: Optional[Dict[str, Any]],
+    token_info: Optional[Dict[str, Any]],
+    project: Optional[Dict[str, Any]],
+    project_id: str,
+) -> Optional[str]:
+    """Explain why this token cannot upload a package, or None if it looks able to.
+
+    ``user`` is ``GET /user``, ``token_info`` is ``GET /personal_access_tokens/self``,
+    and ``project`` is ``GET /projects/:id``. Pass None for any response that was
+    not HTTP 200.
+    """
+    reasons: List[str] = []
+    username = str((user or {}).get("username") or "this token")
+    path = str((project or {}).get("path_with_namespace") or project_id)
+
+    bot = _PROJECT_BOT.match(username)
+    if bot and bot.group(1) != str(project_id):
+        reasons.append(
+            f"This is a project access token for GitLab project {bot.group(1)}, "
+            f"not for {path} ({project_id})"
+        )
+
+    level = _member_access_level(project)
+    if level is not None and level < _MIN_PUBLISH_ACCESS:
+        if level == 0:
+            reasons.append(f"{username} is not a member of {path}")
+        else:
+            role = _ROLE_NAMES.get(level, f"access level {level}")
+            reasons.append(
+                f"{username} is {role} on {path}; publishing packages requires "
+                f"the Developer role or higher"
+            )
+
+    scopes: Optional[List[str]] = None
+    if token_info and isinstance(token_info.get("scopes"), list) and token_info["scopes"]:
+        scopes = [str(scope) for scope in token_info["scopes"]]
+    if scopes is not None and not (_WRITE_SCOPES & set(scopes)):
+        listed = ", ".join(scopes)
+        reasons.append(
+            f"Token scopes are {listed}; uploading a package requires the api scope"
+        )
+
+    if not reasons:
+        return None
+
+    return (
+        "GitLab package upload was refused (403 Forbidden). "
+        + " ".join(sentence if sentence.endswith(".") else sentence + "." for sentence in reasons)
+        + " Reads succeed because this project is public, so a token that cannot "
+        "publish still passes the release health check. "
+        f"On {path}, open Settings → Access tokens and create a token with role "
+        "Developer (Maintainer if the morphe-apks package is protected) and the "
+        "api scope, then store it in the GITLAB_TOKEN GitHub Actions secret."
+    )
+
+
+def _json_dict(response: requests.Response) -> Optional[Dict[str, Any]]:
+    if response.status_code != 200:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _probe_publish_access() -> Optional[str]:
+    project_id = _project()
+    user_r = instance_api("GET", "/user")
+    if user_r.status_code == 401:
+        return (
+            "GitLab rejected GITLAB_TOKEN (401 Unauthorized on GET /user). "
+            "The secret is missing, expired, or revoked. Create a project access "
+            f"token for project {project_id} with the api scope and the Developer "
+            "role or higher, and store it in the GITLAB_TOKEN GitHub Actions secret."
+        )
+    token_r = instance_api("GET", "/personal_access_tokens/self")
+    project_r = api("GET", "")
+    if project_r.status_code == 404:
+        return (
+            f"GitLab project {project_id} was not found. "
+            "Check GITLAB_PROJECT_ID. The publish workflows use 88812153 "
+            "(Grininja/community-builds)."
+        )
+    return publish_access_problem(
+        _json_dict(user_r),
+        _json_dict(token_r),
+        _json_dict(project_r),
+        project_id,
+    )
+
+
+def ensure_can_publish() -> None:
+    """Raise before uploading when this token is not allowed to publish packages."""
+    global _publish_block_reason
+    if _publish_block_reason is _UNCHECKED:
+        try:
+            _publish_block_reason = _probe_publish_access()
+        except Exception as exc:
+            _log.warning(f"Could not check GitLab publish permissions: {exc}")
+            _publish_block_reason = None
+        else:
+            if _publish_block_reason:
+                _log.error(_publish_block_reason)
+            else:
+                _log.info("GitLab token can publish packages")
+    if _publish_block_reason:
+        raise RuntimeError(_publish_block_reason)
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +289,7 @@ def upload_package_file(apk_path: str | Path,
                         package: str = PACKAGE_NAME,
                         version: str = PACKAGE_VERSION) -> str:
     """Upload an APK to the generic package registry. Returns the download URL."""
+    ensure_can_publish()
     apk_path = Path(apk_path)
     # GitLab rejects some filename characters (400 file_name is invalid);
     # upload under the sanitized name so the PUT succeeds.
@@ -113,10 +297,17 @@ def upload_package_file(apk_path: str | Path,
     url = package_file_url(safe_name, package, version)
     _log.info(f"Uploading {apk_path.name} to GitLab package registry...")
     with apk_path.open("rb") as f:
-        r = api("PUT", f"/packages/generic/{package}/{version}/{safe_name}",
-                data=f)
+        r = api(
+            "PUT",
+            f"/packages/generic/{package}/{version}/{safe_name}",
+            data=f,
+            headers={"Content-Type": "application/octet-stream"},
+        )
     if r.status_code not in (200, 201):
-        raise RuntimeError(f"Package upload failed ({r.status_code}): {r.text[:300]}")
+        detail = (r.text or "")[:300]
+        if r.status_code == 403:
+            detail = f"{detail}. {_UPLOAD_403_HINT}"
+        raise RuntimeError(f"Package upload failed ({r.status_code}): {detail}")
     _log.info(f"Uploaded: {url}")
     return url
 

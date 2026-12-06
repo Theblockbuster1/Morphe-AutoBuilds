@@ -151,6 +151,10 @@ jobs:
             echo "GITLAB_TOKEN secret is not set on this repo."
             exit 1
           fi
+          # Token must be Developer or higher, with the api scope, on GitLab
+          # project Grininja/community-builds (88812153). Guest, Reporter, and
+          # read_api tokens can read this public project, but package upload
+          # returns 403 Forbidden.
           mkdir -p ./release-apks
           cp -f "${{ inputs.app_name }}"-*.apk ./release-apks/ 2>/dev/null || true
           python scripts/gitlab_publish_release.py \
