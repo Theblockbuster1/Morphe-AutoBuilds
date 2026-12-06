@@ -8,6 +8,6 @@
     { "app_name": "soundcloud", "source": "Hoo" },
     { "app_name": "prime-video", "source": "Hoo" },
     { "app_name": "proton-vpn", "source": "Hoo" },
-    { "app_name": "x", "source": "piko", "build_name": "twitter-piko" }
+    { "app_name": "x-new", "source": "piko", "build_name": "twitter-piko" }
   ]
 }
