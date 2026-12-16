@@ -1,2 +1,2 @@
-+ Bring back twitter
-+ Browse tweet object
++ NewX: Restore Twitter branding
++ NewX: Browse tweet object
