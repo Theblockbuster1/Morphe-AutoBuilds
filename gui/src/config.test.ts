@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest'
+import {
+  draftFromSnapshot,
+  parseGitlabProject,
+  parsePatchFile,
+  planCommit,
+  renderDownload,
+  renderPatchFile,
+  renderSource,
+} from './config'
+import type { RemoteSnapshot } from './model'
+
+describe('patch files', () => {
+  it('round-trips include, exclude, and options the builder parses', () => {
+    const text = ['# keep branding off', '- custom-branding', '+ microg-support', '+ Spoof app version {versionName=19.16.39, spoof=true}', ''].join(
+      '\n',
+    )
+    const parsed = parsePatchFile(text)
+    expect(parsed).toEqual([
+      { name: 'custom-branding', included: false, options: {} },
+      { name: 'microg-support', included: true, options: {} },
+      { name: 'Spoof app version', included: true, options: { versionName: '19.16.39', spoof: 'true' } },
+    ])
+    expect(renderPatchFile(parsed)).toBe(
+      ['- custom-branding', '+ microg-support', '+ Spoof app version {versionName=19.16.39, spoof=true}', ''].join('\n'),
+    )
+  })
+
+  it('omits the file when every patch stays on its default', () => {
+    expect(renderPatchFile([])).toBeNull()
+  })
+})
+
+describe('source and download documents', () => {
+  it('writes a Morphe source and a Codeberg provider', () => {
+    const text = renderSource({
+      packageName: 'de.pixelhouse',
+      appName: 'chefkoch',
+      displayName: 'Chefkoch',
+      sourceName: 'chefkoch',
+      sourceRepo: 'RookieZ/campus-android-lab',
+      sourceHost: 'codeberg',
+      cli: 'morphe',
+      arches: ['arm64-v8a'],
+      overrides: [],
+      newDownload: null,
+    })
+    const doc = JSON.parse(text) as { provider?: string; repo?: string; user?: string }[]
+    expect(doc[1]).toMatchObject({ user: 'MorpheApp', repo: 'morphe-cli' })
+    expect(doc[2]).toMatchObject({ provider: 'codeberg', user: 'RookieZ', repo: 'campus-android-lab' })
+  })
+
+  it('writes mirror fields the downloaders already read', () => {
+    const apkMirror = JSON.parse(
+      renderDownload({
+        mirror: 'apkmirror',
+        org: 'google-inc',
+        name: 'youtube',
+        type: 'APK',
+        arch: 'universal',
+        dpi: 'nodpi',
+        packageName: 'com.google.android.youtube',
+        version: '',
+      }),
+    )
+    expect(apkMirror.package).toBe('com.google.android.youtube')
+    expect(apkMirror.org).toBe('google-inc')
+    const uptodown = JSON.parse(
+      renderDownload({
+        mirror: 'uptodown',
+        org: '',
+        name: 'youtube',
+        type: '',
+        arch: '',
+        dpi: '',
+        packageName: 'com.google.android.youtube',
+        version: '',
+      }),
+    )
+    expect(uptodown).toEqual({ name: 'youtube', package: 'com.google.android.youtube', version: '' })
+  })
+})
+
+describe('planCommit', () => {
+  const snapshot: RemoteSnapshot = {
+    fullName: 'sample/Morphe-AutoBuilds',
+    branch: 'main',
+    isPrivate: false,
+    patchList: [{ app_name: 'youtube', source: 'morphe', extra: {} }],
+    archList: [{ app_name: 'youtube', source: 'morphe', arches: ['arm64-v8a'], extra: {} }],
+    sources: {
+      morphe: [{ name: 'morphe' }, { user: 'MorpheApp', repo: 'morphe-cli' }, { user: 'MorpheApp', repo: 'morphe-patches' }],
+    },
+    sourceText: {},
+    patchText: { 'patches/youtube-morphe.txt': '- custom-branding\n' },
+    appFiles: [{ path: 'apps/apkmirror/youtube.json', mirror: 'apkmirror', appName: 'youtube', packageName: 'com.google.android.youtube' }],
+    workflowYml: 'GITLAB_PROJECT_ID: "89923420" # bblok/morphe-apps\n',
+    workflows: [],
+    runs: [],
+  }
+
+  it('keeps an unchanged configuration out of the commit', () => {
+    expect(planCommit(snapshot, draftFromSnapshot(snapshot))).toEqual([])
+  })
+
+  it('adds a patch override, a new source, and a download definition', () => {
+    const draft = draftFromSnapshot(snapshot)
+    draft.push({
+      packageName: 'com.discord',
+      appName: 'discord',
+      displayName: 'Discord',
+      sourceName: 'hush',
+      sourceRepo: 'Example/Hush',
+      sourceHost: 'github',
+      cli: 'morphe',
+      arches: ['arm64-v8a', 'universal'],
+      overrides: [{ name: 'Hide ads', included: false, options: {} }],
+      newDownload: {
+        mirror: 'apkpure',
+        org: '',
+        name: 'discord',
+        type: '',
+        arch: '',
+        dpi: '',
+        packageName: 'com.discord',
+        version: '',
+      },
+    })
+    const changes = planCommit(snapshot, draft)
+    const paths = changes.map((change) => change.path).sort()
+    expect(paths).toEqual(
+      ['apps/apkpure/discord.json', 'arch-config.json', 'patch-config.json', 'patches/discord-hush.txt', 'sources/hush.json'].sort(),
+    )
+    expect(changes.find((change) => change.path === 'patches/discord-hush.txt')?.content).toBe('- Hide ads\n')
+  })
+
+  it('deletes a patch file when the app leaves the build', () => {
+    const changes = planCommit(snapshot, [])
+    expect(changes.find((change) => change.path === 'patches/youtube-morphe.txt')).toEqual({
+      path: 'patches/youtube-morphe.txt',
+      content: null,
+    })
+  })
+})
+
+describe('parseGitlabProject', () => {
+  it('reads the project id and the path comment', () => {
+    expect(parseGitlabProject('GITLAB_PROJECT_ID: "89923420" # bblok/morphe-apps\n')).toEqual({
+      id: '89923420',
+      path: 'bblok/morphe-apps',
+    })
+    expect(parseGitlabProject('name: nothing')).toBeNull()
+  })
+})
