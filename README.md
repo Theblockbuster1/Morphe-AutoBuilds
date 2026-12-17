@@ -204,7 +204,9 @@ the GitLab `latest` release incrementally:
 * the prune refuses to run if none of the kept APKs exist in the registry, so a
   half-written manifest can never wipe the release;
 * a manual publish (no manifest in the bundle) only drops older versions of the
-  same app/arch/patch build, never other apps.
+  same app/arch/patch build, never other apps;
+* `assets/icon.png` is uploaded as the GitLab project's avatar, so the icon
+  shown on the project that hosts the apps stays in step with this repository.
 
 To clean up immediately without waiting for the nightly run, dispatch
 *Rebuild GitLab Release Links* with `prune` enabled

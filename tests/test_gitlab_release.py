@@ -177,6 +177,9 @@ def test_publish_is_incremental_and_prunes_only_superseded():
             return f"url/{name}"
 
         def fake_api(method, path, **kwargs):
+            if method == "PUT" and path == "":
+                assert kwargs["files"]["avatar"][0] == "icon.png"
+                return FakeResponse(200, {"avatar_url": "https://example/avatar"})
             if method in ("POST", "PUT") and path.endswith("/assets/links"):
                 created.append(kwargs["json"]["name"])
                 return FakeResponse(201, {"id": 100 + len(created)})
@@ -222,6 +225,9 @@ def _run_publish(work, links, package, manifest_entries=None, managed=None):
         return f"url/{name}"
 
     def fake_api(method, path, **kwargs):
+        if method == "PUT" and path == "":
+            assert kwargs["files"]["avatar"][0] == "icon.png"
+            return FakeResponse(200, {"avatar_url": "https://example/avatar"})
         if method in ("POST", "PUT") and path.endswith("/assets/links"):
             created.append(kwargs["json"]["name"])
             return FakeResponse(201, {"id": 500 + len(created)})
@@ -372,6 +378,19 @@ def test_prune_only_mode_deletes_unreferenced_assets():
     assert 1 in deleted_links and 3 in deleted_links
     assert 2 not in deleted_links, "the manifest's current build must survive"
     assert sorted(deleted_files) == ["app-universal-src-v1.apk", "old-tool-1.0.apk"]
+
+
+def test_set_project_avatar_uploads_the_icon():
+    seen = {}
+
+    def fake_api(method, path, **kwargs):
+        seen["call"] = (method, path, kwargs["files"]["avatar"][0], kwargs["files"]["avatar"][2])
+        return FakeResponse(200, {"avatar_url": "https://gitlab.example/avatar"})
+
+    with mock.patch.object(gitlab_api, "api", fake_api):
+        gitlab_api.set_project_avatar(ROOT / "assets" / "icon.png")
+
+    assert seen["call"] == ("PUT", "", "icon.png", "image/png")
 
 
 def main():
