@@ -38,6 +38,7 @@ import {
   createProjectAccessToken,
   createReleaseProject,
   fetchGitlabUser,
+  gitlabClientId as resolveGitlabClientId,
   GitlabReauthError,
   grantFromAccessToken as gitlabGrantFromToken,
   grantNeedsRefresh as gitlabNeedsRefresh,
@@ -127,9 +128,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [gitlabSignedIn, setGitlabSignedIn] = useState(false)
   const [gitlabClientId, setGitlabClientIdState] = useState(() => {
     try {
-      return localStorage.getItem(GITLAB_CLIENT_KEY)?.trim() ?? ''
+      return resolveGitlabClientId(localStorage.getItem(GITLAB_CLIENT_KEY))
     } catch {
-      return ''
+      return resolveGitlabClientId(null)
     }
   })
   const [busy, setBusy] = useState<string | null>(null)
@@ -542,8 +543,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   )
 
   const beginGitlabDeviceFlow = useCallback(async (id: string) => {
-    const trimmed = id.trim()
-    if (!trimmed) throw new Error('Add a GitLab application id first.')
+    const trimmed = resolveGitlabClientId(id)
     setGitlabClientId(trimmed)
     return startGitlabDeviceFlow(trimmed)
   }, [setGitlabClientId])
