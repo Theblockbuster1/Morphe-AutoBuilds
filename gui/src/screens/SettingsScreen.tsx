@@ -329,7 +329,7 @@ export function SettingsScreen() {
           repository and starts the GitHub Actions build.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Badge tone="neutral">Morphe AutoBuilds 0.1.5</Badge>
+          <Badge tone="neutral">Morphe AutoBuilds 0.1.6</Badge>
           <Badge tone="neutral">Capacitor {`7`}</Badge>
           <Badge tone="neutral">Material You 3</Badge>
         </div>

@@ -55,7 +55,6 @@ export function AccountSection() {
               Sign in to commit the build configuration and start GitHub Actions.
             </p>
             <div className="mt-3 flex flex-col gap-3">
-              <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Built in for this app. Replace it only to use your own OAuth app." />
               <Button
                 icon="open-in-new"
                 loading={githubBusy}
@@ -111,6 +110,69 @@ export function AccountSection() {
       </Card>
 
       <GitlabSection />
+
+      <OauthClientIds />
+    </>
+  )
+}
+
+const CLIENT_IDS_KEY = 'morphe.oauth.showClientIds'
+
+function OauthClientIds() {
+  const session = useSession()
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(CLIENT_IDS_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+
+  const setOpenPersisted = (checked: boolean) => {
+    setOpen(checked)
+    try {
+      localStorage.setItem(CLIENT_IDS_KEY, checked ? '1' : '0')
+    } catch {
+      // The choice still applies until the app is closed.
+    }
+  }
+
+  return (
+    <>
+      <SectionHeader>OAuth client ids</SectionHeader>
+      <Card variant="outlined" className="mx-4 p-4">
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            checked={open}
+            onChange={(event) => setOpenPersisted(event.target.checked)}
+            className="mt-1 h-5 w-5"
+            style={{ accentColor: 'var(--md-sys-color-primary)' }}
+          />
+          <span>
+            <span className="md-body-large block text-on-surface">Use your own OAuth apps</span>
+            <span className="md-body-medium text-on-surface-variant">
+              Leave this off to use the ids built into the app. Turn it on to replace the GitHub or GitLab id.
+            </span>
+          </span>
+        </label>
+        {open && (
+          <div className="mt-4 flex flex-col gap-3">
+            <TextField
+              label="GitHub OAuth client id"
+              value={session.clientId}
+              onChange={(event) => session.setClientId(event.target.value)}
+              helper="Used by Sign in with GitHub. Clear it to go back to the built-in id."
+            />
+            <TextField
+              label="GitLab application id"
+              value={session.gitlabClientId}
+              onChange={(event) => session.setGitlabClientId(event.target.value)}
+              helper="Used by Sign in with GitLab. Clear it to go back to the built-in id."
+            />
+          </div>
+        )}
+      </Card>
     </>
   )
 }
