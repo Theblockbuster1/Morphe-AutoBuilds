@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  BUILTIN_GITLAB_CLIENT_ID,
+  gitlabClientId,
   grantFromAccessToken,
   grantFromOauthBody,
   grantNeedsRefresh,
@@ -10,6 +12,12 @@ import {
 } from './gitlab'
 
 describe('gitlab sign-in', () => {
+  it('uses the built-in application id unless one is saved', () => {
+    expect(gitlabClientId(null)).toBe(BUILTIN_GITLAB_CLIENT_ID)
+    expect(gitlabClientId('  ')).toBe(BUILTIN_GITLAB_CLIENT_ID)
+    expect(gitlabClientId('custom-app')).toBe('custom-app')
+  })
+
   it('keeps a raw stored token as a personal access token', () => {
     const grant = parseStoredGrant('glpat-legacy')
     expect(grant.kind).toBe('pat')

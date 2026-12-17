@@ -178,6 +178,14 @@ interface OauthTokenBody {
 export const GITLAB_REFRESH_SKEW_MS = 5 * 60 * 1000
 const GITLAB_SCOPE = 'api'
 
+/** Public device-flow application for this app. The client secret is not used and is not stored. */
+export const BUILTIN_GITLAB_CLIENT_ID = '24e4f5eaf86caf1ce46c0ec12fb5a5c57a31fe467af41173056e1e544054885d'
+
+export function gitlabClientId(override: string | null | undefined): string {
+  const trimmed = override?.trim()
+  return trimmed || BUILTIN_GITLAB_CLIENT_ID
+}
+
 export class GitlabReauthError extends Error {
   constructor(message = 'GitLab sign-in expired. Sign in again.') {
     super(message)

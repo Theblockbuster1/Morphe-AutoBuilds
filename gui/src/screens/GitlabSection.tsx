@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { parseGitlabProject } from '@/build/config'
-import type { GitlabDeviceStart, GitlabProject } from '@/build/gitlab'
+import { gitlabClientId, type GitlabDeviceStart, type GitlabProject } from '@/build/gitlab'
 import { useSession } from '@/build/session'
 import { Button, Card, ListItem, TextField, useSnackbar } from '@/ui/primitives'
 import { SectionHeader } from '@/ui/layout'
@@ -41,7 +41,7 @@ export function GitlabSection() {
   }
 
   const startSignIn = () => {
-    const clientId = session.gitlabClientId.trim()
+    const clientId = gitlabClientId(session.gitlabClientId)
     void session.beginGitlabDeviceFlow(clientId).then(
       (start) => {
         setDevice(start)
@@ -87,9 +87,9 @@ export function GitlabSection() {
                 label="GitLab application id"
                 value={session.gitlabClientId}
                 onChange={(event) => session.setGitlabClientId(event.target.value)}
-                helper="Optional. Create an OAuth app on gitlab.com and turn on device grant. No client secret."
+                helper="Built in for this app. Replace it only to use your own OAuth app."
               />
-              <Button icon="open-in-new" disabled={!session.gitlabClientId.trim() || Boolean(session.busy)} onClick={startSignIn}>
+              <Button icon="open-in-new" disabled={Boolean(session.busy)} onClick={startSignIn}>
                 Sign in with GitLab
               </Button>
               {device && (
