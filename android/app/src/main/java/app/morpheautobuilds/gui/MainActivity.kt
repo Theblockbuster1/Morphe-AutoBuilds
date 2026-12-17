@@ -17,6 +17,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(SystemThemePlugin::class.java)
         registerPlugin(MorpheBridgePlugin::class.java)
         registerPlugin(SecretsPlugin::class.java)
+        registerPlugin(ClipboardPlugin::class.java)
 
         super.onCreate(savedInstanceState)
     }
