@@ -28,7 +28,7 @@ export function BuildsScreen() {
     try {
       await session.push('Update auto-build configuration')
       setConfirm(false)
-      show({ message: session.demo ? 'Saved in the preview repository.' : 'Pushed to the default branch.' })
+      show({ message: 'Pushed to the default branch.' })
     } catch (error) {
       show({ message: error instanceof Error ? error.message : 'The commit failed.' })
     }
@@ -50,7 +50,7 @@ export function BuildsScreen() {
   }
 
   return (
-    <Scaffold appBar={<TopAppBar title="Builds" subtitle={session.demo ? 'Preview repository' : (session.repo ?? 'No repository')} />}>
+    <Scaffold appBar={<TopAppBar title="Builds" subtitle={session.repo ?? 'No repository'} />}>
       {session.error && <p className="md-body-medium px-4 pt-4 text-error">{session.error}</p>}
       {session.busy && <p className="md-body-medium px-4 pt-4 text-on-surface-variant">{session.busy}</p>}
 
@@ -69,16 +69,23 @@ export function BuildsScreen() {
         </Card>
       )}
       <div className="mx-4 mt-3">
-        <Button fullWidth icon="send" disabled={changes.length === 0 || Boolean(session.busy)} onClick={() => setConfirm(true)}>
+        <Button fullWidth icon="send" disabled={!session.repo || changes.length === 0 || Boolean(session.busy)} onClick={() => setConfirm(true)}>
           Push configuration
         </Button>
         <p className="md-body-small mt-2 text-on-surface-variant">
-          {changes.length === 0 ? 'The draft matches the repository.' : `${changes.length} file${changes.length === 1 ? '' : 's'} will change on ${session.snapshot?.branch ?? 'the default branch'}.`}
+          {!session.repo
+            ? 'Sign in and choose a repository before this draft can be pushed.'
+            : changes.length === 0
+              ? 'The draft matches the repository.'
+              : `${changes.length} file${changes.length === 1 ? '' : 's'} will change on ${session.snapshot?.branch ?? 'the default branch'}.`}
         </p>
       </div>
 
       <SectionHeader>Actions</SectionHeader>
       <Card variant="outlined" className="mx-4 overflow-hidden p-0">
+        {(session.snapshot?.workflows.length ?? 0) === 0 && (
+          <ListItem headline="No workflows" supporting="Choose a repository to load its GitHub Actions." />
+        )}
         {(session.snapshot?.workflows ?? []).map((workflow) => (
           <ListItem
             key={workflow.id}
@@ -102,7 +109,7 @@ export function BuildsScreen() {
         <Button
           variant="tonal"
           icon="refresh"
-          disabled={Boolean(session.busy)}
+          disabled={!session.repo || Boolean(session.busy)}
           onClick={() =>
             void session.runWorkflow('patch.yml', { force_full_rebuild: force ? 'true' : 'false' }).then(
               () => show({ message: 'Daily build queued.' }),
@@ -132,7 +139,7 @@ export function BuildsScreen() {
           <Button
             className="mt-3"
             icon="send"
-            disabled={Boolean(session.busy)}
+            disabled={!session.repo || Boolean(session.busy)}
             onClick={() =>
               void session
                 .runWorkflow('manual-patch.yml', {
@@ -203,9 +210,7 @@ export function BuildsScreen() {
       <BottomSheet open={confirm} onClose={() => setConfirm(false)} title="Push configuration">
         <div className="px-6 pb-6">
           <p className="md-body-medium text-on-surface-variant">
-            {session.demo
-              ? 'This preview has no GitHub repository. The commit is applied locally so you can see the files change.'
-              : `One commit on ${session.snapshot?.branch ?? 'the default branch'} of ${session.repo}.`}
+            {`One commit on ${session.snapshot?.branch ?? 'the default branch'} of ${session.repo}.`}
           </p>
           <ul className="md-body-small mt-3 list-disc pl-5 text-on-surface">
             {changes.map((change) => (
