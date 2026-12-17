@@ -176,7 +176,8 @@ export function BuildsScreen() {
       <SectionHeader>Releases</SectionHeader>
       <div className="mx-4">
         <p className="md-body-small mb-2 text-on-surface-variant">
-          {project ? `GitLab project ${project.id}${project.path ? ` (${project.path})` : ''}` : 'No GitLab project id in patch.yml.'}
+          {project ? `GitLab project ${project.id}${project.path ? ` (${project.path})` : ''}. ` : 'No GitLab project id in the workflows. '}
+          Set the release project in Settings.
         </p>
         <Button variant="tonal" icon="download" onClick={() => void loadReleases()} disabled={!project}>
           Load releases

@@ -1,4 +1,5 @@
-import { parseArchConfig, parsePatchConfig } from './config'
+import { parseArchConfig, parsePatchConfig, RELEASE_WORKFLOWS } from './config'
+import { sealSecret } from './seal'
 import { request, requestJson, requestOk } from './http'
 import { UPSTREAM_REPO } from './model'
 import type { AppFileRef, FileChange, RemoteSnapshot, RunInfo, WorkflowInfo } from './model'
@@ -264,6 +265,7 @@ function snapshotFromFiles(
     patchText,
     appFiles,
     workflowYml: texts.get('.github/workflows/patch.yml') ?? '',
+    workflowFiles: Object.fromEntries(RELEASE_WORKFLOWS.map((path) => [path, texts.get(path) ?? '']).filter((entry) => entry[1] !== '')),
     workflows,
     runs,
   }
@@ -281,8 +283,20 @@ function appRef(path: string, text: string): AppFileRef | null {
   }
 }
 
+export async function setActionsSecret(token: string, fullName: string, name: string, value: string): Promise<void> {
+  const key = await requestJson<{ key_id: string; key: string }>(
+    `https://api.github.com/repos/${fullName}/actions/secrets/public-key`,
+    { headers: ghHeaders(token) },
+  )
+  await requestOk(`https://api.github.com/repos/${fullName}/actions/secrets/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ encrypted_value: sealSecret(value, key.key), key_id: key.key_id }),
+  })
+}
+
 function wanted(path: string): boolean {
-  if (path === 'patch-config.json' || path === 'arch-config.json' || path === '.github/workflows/patch.yml') return true
+  if (path === 'patch-config.json' || path === 'arch-config.json' || RELEASE_WORKFLOWS.includes(path)) return true
   if (path.startsWith('sources/') && path.endsWith('.json')) return true
   if (path.startsWith('patches/') && path.endsWith('.txt')) return true
   return /^apps\/[^/]+\/[^/]+\.json$/.test(path)

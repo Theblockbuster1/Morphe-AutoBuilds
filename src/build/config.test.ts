@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   draftFromSnapshot,
+  gitlabProjectChanges,
   parseGitlabProject,
   parsePatchFile,
   planCommit,
   renderDownload,
   renderPatchFile,
   renderSource,
+  rewriteGitlabProject,
 } from './config'
 import type { RemoteSnapshot } from './model'
 
@@ -95,6 +97,7 @@ describe('planCommit', () => {
     patchText: { 'patches/youtube-morphe.txt': '- custom-branding\n' },
     appFiles: [{ path: 'apps/apkmirror/youtube.json', mirror: 'apkmirror', appName: 'youtube', packageName: 'com.google.android.youtube' }],
     workflowYml: 'GITLAB_PROJECT_ID: "89923420" # bblok/morphe-apps\n',
+    workflowFiles: {},
     workflows: [],
     runs: [],
   }
@@ -150,5 +153,24 @@ describe('parseGitlabProject', () => {
       path: 'bblok/morphe-apps',
     })
     expect(parseGitlabProject('name: nothing')).toBeNull()
+  })
+})
+
+describe('rewriteGitlabProject', () => {
+  it('replaces every project id and keeps the rest of the file', () => {
+    const text = [
+      'env:',
+      '  GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}',
+      '  GITLAB_PROJECT_ID: "88812153" # Could use a secret instead',
+      'run: echo hi',
+      '  GITLAB_PROJECT_ID: "88812153"',
+      '',
+    ].join('\n')
+    const next = rewriteGitlabProject(text, { id: '123', path: 'ada/morphe-apps' })
+    expect(next.match(/GITLAB_PROJECT_ID: "123" # ada\/morphe-apps/g)).toHaveLength(2)
+    expect(next).toContain('echo hi')
+    expect(gitlabProjectChanges({ '.github/workflows/patch.yml': text, 'README.md': text }, { id: '123', path: 'ada/morphe-apps' })).toEqual([
+      { path: '.github/workflows/patch.yml', content: next },
+    ])
   })
 })

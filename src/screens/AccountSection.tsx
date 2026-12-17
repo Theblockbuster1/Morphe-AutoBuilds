@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { DeviceStart } from '@/build/github'
+import { UPSTREAM_REPO } from '@/build/model'
 import { useSession } from '@/build/session'
+import { GitlabSection } from '@/screens/GitlabSection'
 import { Button, Card, ListItem, TextField } from '@/ui/primitives'
 import { SectionHeader } from '@/ui/layout'
 import { useSnackbar } from '@/ui/primitives'
@@ -10,17 +12,6 @@ export function AccountSection() {
   const { show } = useSnackbar()
   const [token, setToken] = useState('')
   const [device, setDevice] = useState<DeviceStart | null>(null)
-  const [gitlab, setGitlab] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    void session.gitlabToken().then((value) => {
-      if (!cancelled && value) setGitlab(value)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [session])
 
   return (
     <>
@@ -53,6 +44,7 @@ export function AccountSection() {
                 Sign out
               </Button>
             </div>
+            <p className="md-body-small mt-3 text-on-surface-variant">Forks {UPSTREAM_REPO}, the original pipeline.</p>
           </>
         ) : (
           <>
@@ -109,19 +101,7 @@ export function AccountSection() {
         )}
       </Card>
 
-      <SectionHeader>GitLab</SectionHeader>
-      <Card variant="outlined" className="mx-4 p-4">
-        <TextField label="GitLab token" value={gitlab} onChange={(event) => setGitlab(event.target.value)} type="password" helper="Only needed when the release project is private." />
-        <Button
-          className="mt-3"
-          variant="tonal"
-          onClick={() =>
-            void session.setGitlabToken(gitlab).then(() => show({ message: gitlab.trim() ? 'GitLab token saved.' : 'GitLab token removed.' }))
-          }
-        >
-          Save GitLab token
-        </Button>
-      </Card>
+      <GitlabSection />
     </>
   )
 }
