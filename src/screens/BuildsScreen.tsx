@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
-import { overrideSummary, parseGitlabProject } from '@/build/config'
+import { buildListTitle, overrideSummary, parseGitlabProject } from '@/build/config'
 import { loadGitlabReleases, type GitlabRelease } from '@/build/gitlab'
 import { useSession } from '@/build/session'
 import type { DraftEntry } from '@/build/model'
-import { Badge, BottomSheet, Button, Card, ListItem, Switch, TextField } from '@/ui/primitives'
+import { AppIcon } from '@/ui/indicators'
+import { Icon } from '@/ui/icons'
 import { Scaffold, SectionHeader, TopAppBar } from '@/ui/layout'
-import { useSnackbar } from '@/ui/primitives'
+import { useNavigation } from '@/ui/navigation'
+import { Badge, BottomSheet, Button, Card, ListItem, Switch, TextField, useSnackbar } from '@/ui/primitives'
 
 export function BuildsScreen() {
   const session = useSession()
+  const { openApp } = useNavigation()
   const { show } = useSnackbar()
   const [confirm, setConfirm] = useState(false)
   const [force, setForce] = useState(false)
@@ -18,6 +21,12 @@ export function BuildsScreen() {
   const [releases, setReleases] = useState<GitlabRelease[] | null>(null)
   const [releasePage, setReleasePage] = useState<string | null>(null)
   const changes = session.plannedChanges()
+  const listTitle = buildListTitle({
+    hasSnapshot: session.snapshot != null,
+    draftCount: session.draft.length,
+    changeCount: changes.length,
+  })
+  const hasPendingChanges = listTitle === 'Draft'
   const project = session.snapshot ? parseGitlabProject(session.snapshot.workflowYml) : null
 
   useEffect(() => {
@@ -54,16 +63,25 @@ export function BuildsScreen() {
       {session.error && <p className="md-body-medium px-4 pt-4 text-error">{session.error}</p>}
       {session.busy && <p className="md-body-medium px-4 pt-4 text-on-surface-variant">{session.busy}</p>}
 
-      <SectionHeader>Draft</SectionHeader>
+      <SectionHeader>{listTitle}</SectionHeader>
       {session.draft.length === 0 ? (
-        <p className="md-body-medium px-4 text-on-surface-variant">Open an app and add it to the build. Nothing is committed until you push.</p>
+        <p className="md-body-medium px-4 text-on-surface-variant">
+          {hasPendingChanges
+            ? 'Nothing is in this draft. Push to update the auto build.'
+            : 'No apps are in the auto build. Open an app and add it.'}
+        </p>
       ) : (
         <Card variant="outlined" className="mx-4 overflow-hidden p-0">
           {session.draft.map((entry) => (
             <ListItem
-              key={entry.packageName}
+              key={`${entry.packageName}:${entry.appName}:${entry.sourceName}`}
+              leading={
+                <AppIcon packageName={entry.packageName} label={entry.displayName} size={40} clip />
+              }
               headline={entry.displayName}
               supporting={`${entry.appName} · ${entry.sourceName} · ${entry.arches.join(', ')} · ${overrideSummary(entry.overrides)}`}
+              trailing={<Icon name="chevron-right" size={20} className="flex-none text-on-surface-variant" />}
+              onClick={() => openApp(entry.packageName || entry.appName)}
             />
           ))}
         </Card>
@@ -74,9 +92,9 @@ export function BuildsScreen() {
         </Button>
         <p className="md-body-small mt-2 text-on-surface-variant">
           {!session.repo
-            ? 'Sign in and choose a repository before this draft can be pushed.'
+            ? 'Sign in and choose a repository before this can be pushed.'
             : changes.length === 0
-              ? 'The draft matches the repository.'
+              ? 'Nothing to push.'
               : `${changes.length} file${changes.length === 1 ? '' : 's'} will change on ${session.snapshot?.branch ?? 'the default branch'}.`}
         </p>
       </div>
@@ -126,7 +144,13 @@ export function BuildsScreen() {
           <p className="md-title-small mb-2 text-on-surface">Build one app</p>
           <div className="mb-2 flex flex-wrap gap-2">
             {session.draft.map((entry) => (
-              <Button key={entry.packageName} variant={manual.packageName === entry.packageName ? 'filled' : 'outlined'} onClick={() => setManual(entry)}>
+              <Button
+                key={`${entry.packageName}:${entry.appName}:${entry.sourceName}`}
+                variant={manual.packageName === entry.packageName && manual.appName === entry.appName ? 'filled' : 'outlined'}
+                className="px-4"
+                onClick={() => setManual(entry)}
+              >
+                <AppIcon packageName={entry.packageName} label={entry.displayName} size={20} clip />
                 {entry.displayName}
               </Button>
             ))}

@@ -90,8 +90,11 @@ export interface Filters {
   status: 'all' | 'supported' | 'experimental' | 'unlisted' | 'mismatch' | 'none';
   /** Play Store category label, `all`, or `uncategorized`. */
   category: string;
-  /** Whether an app carries a user-made "already patched" mark. */
-  patched: 'all' | 'patched' | 'unpatched';
+  /**
+   * Limit the list to apps in the working draft or the repository's auto build.
+   * Marks ("I already patched this") are a separate gesture and do not feed this.
+   */
+  toBePatched: boolean;
   /** Reveal apps the user hid instead of filtering them out silently. */
   showHidden: boolean;
   /**
@@ -110,7 +113,7 @@ const DEFAULT_FILTERS: Filters = {
   sort: 'name',
   status: 'all',
   category: 'all',
-  patched: 'all',
+  toBePatched: false,
   showHidden: false,
   browseMode: 'installed',
 };
@@ -133,6 +136,22 @@ function withoutEphemeral(filters: Filters): Filters {
   const kept = { ...filters };
   for (const key of EPHEMERAL_FILTERS) delete kept[key];
   return kept;
+}
+
+/**
+ * Saved filters from before "To be Patched" stored a `patched` field
+ * (`all` | `patched` | `unpatched`). That control is gone; drop the field so
+ * it is not written back, and ignore any value that is not a real boolean.
+ */
+function normalizeFilters(stored: Partial<Filters> | null): Filters {
+  const raw = { ...(stored ?? {}) } as Partial<Filters> & { patched?: unknown };
+  delete raw.patched;
+  return {
+    ...DEFAULT_FILTERS,
+    ...raw,
+    toBePatched: raw.toBePatched === true,
+    ...Object.fromEntries(EPHEMERAL_FILTERS.map((key) => [key, DEFAULT_FILTERS[key]])),
+  };
 }
 const SOURCES_KEY = 'registry.sources';
 
@@ -162,6 +181,9 @@ export interface StoreValue {
   index: RegistryIndex | null;
   filters: Filters;
   setFilters: (next: Partial<Filters>) => void;
+  /** Packages in the draft or the repository auto build. */
+  queuedPackages: ReadonlySet<string>;
+  setQueuedPackages: (packages: ReadonlySet<string>) => void;
   /** Package names the user has hidden from the app list. */
   hidden: Set<string>;
   /** packageName -> the build that was marked as already patched. */
@@ -208,6 +230,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [filters, setFiltersState] = useState<Filters>(DEFAULT_FILTERS);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [patched, setPatchedState] = useState<Record<string, PatchedMark>>({});
+  const [queuedPackages, setQueuedPackagesState] = useState<ReadonlySet<string>>(() => new Set());
   const [morpheInstalls, setMorpheInstalls] = useState<MorpheInstall[]>([]);
   const [scanMeta, setScanMeta] = useState<StoreValue['scanMeta']>(null);
   const [lastScanAt, setLastScanAt] = useState<number | null>(null);
@@ -230,11 +253,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const [storedSources, storedFilters, storedHidden, storedPatched, cached] =
           await Promise.all([
           kvGet<PatchSource[] | null>(SOURCES_KEY, null),
-          kvGet<Filters>(FILTERS_KEY, DEFAULT_FILTERS).then((stored) => ({
-            ...DEFAULT_FILTERS,
-            ...(stored ?? {}),
-            ...Object.fromEntries(EPHEMERAL_FILTERS.map((key) => [key, DEFAULT_FILTERS[key]])),
-          })),
+          kvGet<Filters>(FILTERS_KEY, DEFAULT_FILTERS).then((stored) => normalizeFilters(stored)),
           kvGet<string[]>(HIDDEN_KEY, []),
           kvGet<Record<string, PatchedMark>>(PATCHED_KEY, {}),
           readSnapshot(),
@@ -328,8 +347,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /**
    * One predicate shared by installed and registry rows.
    *
-   * The two kinds are filtered by the same controls on purpose: a category or a
-   * "patched" state means the same thing whether or not the package happens to
+   * The two kinds are filtered by the same controls on purpose: a category or
+   * "to be patched" means the same thing whether or not the package happens to
    * be installed, and two subtly different predicates is how "All apps" starts
    * disagreeing with "Installed".
    */
@@ -355,13 +374,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [filters.status],
   );
 
-  const passesPatchedFilter = useCallback(
+  const passesToBePatchedFilter = useCallback(
     (packageName: string): boolean => {
-      if (filters.patched === 'all') return true;
-      const marked = Boolean(patched[packageName]);
-      return filters.patched === 'patched' ? marked : !marked;
+      if (!filters.toBePatched) return true;
+      return queuedPackages.has(packageName);
     },
-    [filters.patched, patched],
+    [filters.toBePatched, queuedPackages],
   );
 
   const passesCategoryFilter = useCallback(
@@ -377,7 +395,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Hidden apps are removed by default. Hiding one is a request not to see
       // it, not a request to delete what the scanner knows about it.
       if (!filters.showHidden && hidden.has(packageName)) return false;
-      if (!passesPatchedFilter(packageName)) return false;
+      if (!passesToBePatchedFilter(packageName)) return false;
       if (!passesCategoryFilter(packageName)) return false;
       if (filters.patchableOnly && match.verdict === 'no-patches') return false;
       if (!matchesStatus(match.verdict)) return false;
@@ -425,7 +443,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     filters.includeSplits,
     filters.sort,
     hidden,
-    passesPatchedFilter,
+    passesToBePatchedFilter,
     passesCategoryFilter,
     matchesStatus,
   ]);
@@ -447,12 +465,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       match,
     }));
 
-    if (filters.browseMode === 'installed' || !index) return installed;
+    /*
+     * "To be Patched" has to list apps that are not installed. The Installed
+     * tab otherwise never walks the registry, so a build entry you do not have
+     * on the device would vanish the moment the filter turned on.
+     */
+    if (!index || (filters.browseMode === 'installed' && !filters.toBePatched)) return installed;
 
     const owned = new Set(apps.map((app) => app.packageName));
     const registry: BrowseEntry[] = [];
     for (const packageName of index.allPackages) {
       if (owned.has(packageName)) continue;
+      if (filters.browseMode !== 'all' && !queuedPackages.has(packageName)) continue;
       /*
        * A status filter is a statement about an installed build. A package that
        * is not on the device has no build to judge, so it cannot honestly match
@@ -460,7 +484,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
        */
       if (filters.status !== 'all') continue;
       if (!filters.showHidden && hidden.has(packageName)) continue;
-      if (!passesPatchedFilter(packageName)) continue;
+      if (!passesToBePatchedFilter(packageName)) continue;
       if (!passesCategoryFilter(packageName)) continue;
 
       const info = describePackage(packageName, index);
@@ -489,6 +513,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [
     filteredMatches,
     filters.browseMode,
+    filters.toBePatched,
     filters.sort,
     filters.query,
     filters.status,
@@ -496,7 +521,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     index,
     apps,
     hidden,
-    passesPatchedFilter,
+    queuedPackages,
+    passesToBePatchedFilter,
     passesCategoryFilter,
   ]);
 
@@ -753,6 +779,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const hiddenCount = hidden.size;
   const patchedCount = useMemo(() => Object.keys(patched).length, [patched]);
 
+  const setQueuedPackages = useCallback((next: ReadonlySet<string>) => {
+    setQueuedPackagesState((current) => {
+      if (current.size === next.size && [...current].every((packageName) => next.has(packageName))) {
+        return current;
+      }
+      return new Set(next);
+    });
+  }, []);
+
   const setFilters = useCallback((next: Partial<Filters>) => {
     setFiltersState((current) => {
       const merged = { ...current, ...next };
@@ -792,6 +827,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       index,
       filters,
       setFilters,
+      queuedPackages,
+      setQueuedPackages,
       hidden,
       patched,
       hiddenCount,
@@ -825,9 +862,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       apps,
       matches,
       filteredMatches,
+      browseEntries,
       index,
       filters,
       setFilters,
+      queuedPackages,
+      setQueuedPackages,
       hidden,
       patched,
       hiddenCount,

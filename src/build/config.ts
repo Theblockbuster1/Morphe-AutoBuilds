@@ -219,6 +219,36 @@ export function resolveAppName(
   return uniqueSlug(displayName || packageName, used)
 }
 
+/**
+ * Packages that belong in the "To be Patched" list.
+ *
+ * A package counts when it is in the working draft, or when the repository's
+ * auto build already lists it. Removing an app from the draft does not drop it
+ * until that removal is pushed, and adding one counts immediately.
+ */
+/** "Draft" only while there is something that has not been pushed. */
+export function buildListTitle(input: {
+  hasSnapshot: boolean
+  draftCount: number
+  changeCount: number
+}): 'Draft' | 'Auto build' {
+  const pending = input.changeCount > 0 || (!input.hasSnapshot && input.draftCount > 0)
+  return pending ? 'Draft' : 'Auto build'
+}
+
+export function packagesInAutoBuild(snapshot: RemoteSnapshot | null, draft: DraftEntry[]): Set<string> {
+  const packages = new Set<string>()
+  for (const entry of draft) {
+    if (entry.packageName) packages.add(entry.packageName)
+  }
+  if (!snapshot) return packages
+  const listed = new Set(snapshot.patchList.map((entry) => entry.app_name).filter(Boolean))
+  for (const file of snapshot.appFiles) {
+    if (file.packageName && listed.has(file.appName)) packages.add(file.packageName)
+  }
+  return packages
+}
+
 export function draftFromSnapshot(snapshot: RemoteSnapshot): DraftEntry[] {
   return snapshot.patchList
     .filter((entry) => entry.app_name && entry.source)

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildListTitle,
   draftFromSnapshot,
   gitlabProjectChanges,
+  packagesInAutoBuild,
   parseGitlabProject,
   parsePatchFile,
   planCommit,
@@ -143,6 +145,63 @@ describe('planCommit', () => {
       path: 'patches/youtube-morphe.txt',
       content: null,
     })
+  })
+})
+
+describe('buildListTitle', () => {
+  it('says Auto build when the list matches a repository', () => {
+    expect(buildListTitle({ hasSnapshot: true, draftCount: 4, changeCount: 0 })).toBe('Auto build')
+  })
+
+  it('says Draft when files would change, or when the list has no repository yet', () => {
+    expect(buildListTitle({ hasSnapshot: true, draftCount: 4, changeCount: 2 })).toBe('Draft')
+    expect(buildListTitle({ hasSnapshot: false, draftCount: 1, changeCount: 0 })).toBe('Draft')
+    expect(buildListTitle({ hasSnapshot: false, draftCount: 0, changeCount: 0 })).toBe('Auto build')
+  })
+})
+
+describe('packagesInAutoBuild', () => {
+  const snapshot: RemoteSnapshot = {
+    fullName: 'sample/Morphe-AutoBuilds',
+    branch: 'main',
+    isPrivate: false,
+    patchList: [{ app_name: 'youtube', source: 'morphe', extra: {} }],
+    archList: [],
+    sources: {},
+    sourceText: {},
+    patchText: {},
+    appFiles: [
+      { path: 'apps/apkmirror/youtube.json', mirror: 'apkmirror', appName: 'youtube', packageName: 'com.google.android.youtube' },
+      { path: 'apps/apkmirror/spotify.json', mirror: 'apkmirror', appName: 'spotify', packageName: 'com.spotify.music' },
+    ],
+    workflowYml: '',
+    workflowFiles: {},
+    workflows: [],
+    runs: [],
+  }
+
+  it('keeps the repository build and anything added in the draft', () => {
+    const draft = draftFromSnapshot(snapshot)
+    draft.push({
+      packageName: 'com.discord',
+      appName: 'discord',
+      displayName: 'Discord',
+      sourceName: 'hush',
+      sourceRepo: null,
+      sourceHost: 'github',
+      cli: 'morphe',
+      arches: ['arm64-v8a'],
+      overrides: [],
+      newDownload: null,
+    })
+    expect([...packagesInAutoBuild(snapshot, draft)].sort()).toEqual([
+      'com.discord',
+      'com.google.android.youtube',
+    ])
+  })
+
+  it('keeps an app that is still in the repository after it leaves the draft', () => {
+    expect(packagesInAutoBuild(snapshot, [])).toEqual(new Set(['com.google.android.youtube']))
   })
 })
 
