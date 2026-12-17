@@ -13,13 +13,21 @@ import {
   dispatchWorkflow,
   fetchProfile,
   forkUpstream,
+  GithubReauthError,
+  grantFromAccessToken,
+  grantNeedsRefresh,
   listRepos,
+  parseStoredGrant,
   pollDeviceFlow,
   readRepo,
+  refreshGithubGrant,
+  refreshTokenExpired,
+  serializeGrant,
   setActionsSecret,
   setWorkflowEnabled,
   startDeviceFlow,
   type DeviceStart,
+  type GithubGrant,
   type Profile,
   type RepoChoice,
 } from './github'
@@ -70,6 +78,9 @@ const SessionContext = createContext<SessionValue | null>(null)
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const snapshotRef = useRef<RemoteSnapshot | null>(null)
+  const grantRef = useRef<GithubGrant | null>(null)
+  const refreshFlight = useRef<Promise<string> | null>(null)
+  const clientIdRef = useRef('')
   const [ready, setReady] = useState(false)
   const [token, setToken] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -86,6 +97,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   })
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  clientIdRef.current = clientId
 
   const draftKey = repo ? `morphe.autobuilds.draft.${repo}` : LOCAL_DRAFT_KEY
 
@@ -136,11 +148,60 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const adoptToken = useCallback(
-    async (value: string) => {
-      const nextProfile = await fetchProfile(value)
-      await Secrets.setSecret({ key: 'github', value })
-      setToken(value)
+  const clearGithub = useCallback(async () => {
+    grantRef.current = null
+    await Secrets.deleteSecret({ key: 'github' })
+    setToken(null)
+    setProfile(null)
+    setRepo(null)
+    setRepos([])
+    setSnapshot(null)
+    try {
+      localStorage.removeItem(REPO_KEY)
+    } catch {
+      // Signed out in memory either way.
+    }
+  }, [])
+
+  const ensureAccess = useCallback(async (): Promise<string> => {
+    if (refreshFlight.current) return refreshFlight.current
+    const pending = (async () => {
+      const grant = grantRef.current
+      if (!grant) throw new Error('Sign in and choose a repository first.')
+      const now = Date.now()
+      if (!grantNeedsRefresh(grant, now)) return grant.accessToken
+      if (refreshTokenExpired(grant, now) || !grant.refreshToken) throw new GithubReauthError()
+      const id = (grant.clientId || clientIdRef.current).trim()
+      if (!id) throw new GithubReauthError('Add the OAuth client id in Settings, then sign in again.')
+      try {
+        const next = await refreshGithubGrant(id, grant.refreshToken, now)
+        grantRef.current = next
+        setToken(next.accessToken)
+        await Secrets.setSecret({ key: 'github', value: serializeGrant(next) })
+        return next.accessToken
+      } catch (cause) {
+        if (cause instanceof GithubReauthError) throw cause
+        if (grant.accessExpiresAt != null && now >= grant.accessExpiresAt) throw cause
+        return grant.accessToken
+      }
+    })()
+    refreshFlight.current = pending
+    try {
+      return await pending
+    } catch (cause) {
+      if (cause instanceof GithubReauthError) await clearGithub()
+      throw cause
+    } finally {
+      if (refreshFlight.current === pending) refreshFlight.current = null
+    }
+  }, [clearGithub])
+
+  const adoptGrant = useCallback(
+    async (grant: GithubGrant) => {
+      grantRef.current = grant
+      await Secrets.setSecret({ key: 'github', value: serializeGrant(grant) })
+      const nextProfile = await fetchProfile(grant.accessToken)
+      setToken(grant.accessToken)
       setProfile(nextProfile)
       const saved = (() => {
         try {
@@ -149,13 +210,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return null
         }
       })()
-      const choices = await listRepos(value)
+      const choices = await listRepos(grant.accessToken)
       setRepos(choices)
       const preferred =
         (saved && choices.find((item) => item.fullName === saved)?.fullName) ||
         choices.find((item) => item.fullName.endsWith('/Morphe-AutoBuilds'))?.fullName ||
         null
-      if (preferred) await loadRepo(value, preferred)
+      if (preferred) await loadRepo(grant.accessToken, preferred)
       else {
         setSnapshot(null)
         setRepo(null)
@@ -169,7 +230,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         const stored = await Secrets.getSecret({ key: 'github' })
-        if (!cancelled && stored.value) await adoptToken(stored.value)
+        if (cancelled || !stored.value) return
+        grantRef.current = parseStoredGrant(stored.value)
+        await ensureAccess()
+        if (!cancelled && grantRef.current) await adoptGrant(grantRef.current)
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not restore GitHub sign-in')
       } finally {
@@ -182,7 +246,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [adoptToken])
+  }, [adoptGrant, ensureAccess])
 
   const setClientId = useCallback((value: string) => {
     setClientIdState(value)
@@ -198,7 +262,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setError(null)
       setBusy('Signing in')
       try {
-        await adoptToken(value.trim())
+        await adoptGrant(grantFromAccessToken(value.trim()))
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'GitHub rejected that token')
         throw cause
@@ -206,7 +270,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [adoptToken],
+    [adoptGrant],
   )
 
   const beginDeviceFlow = useCallback(async (id: string) => {
@@ -218,8 +282,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (id: string, start: DeviceStart, signal: AbortSignal) => {
       setBusy('Waiting for GitHub')
       try {
-        const access = await pollDeviceFlow(id.trim(), start, signal)
-        await adoptToken(access)
+        const grant = await pollDeviceFlow(id.trim(), start, signal)
+        await adoptGrant(grant)
       } catch (cause) {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Device sign-in failed')
         throw cause
@@ -227,35 +291,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [adoptToken],
+    [adoptGrant],
   )
 
   const signOut = useCallback(async () => {
-    await Secrets.deleteSecret({ key: 'github' })
-    setToken(null)
-    setProfile(null)
-    setRepo(null)
-    setRepos([])
-    setSnapshot(null)
-    try {
-      localStorage.removeItem(REPO_KEY)
-    } catch {
-      // Signed out in memory either way.
-    }
-  }, [])
+    refreshFlight.current = null
+    await clearGithub()
+  }, [clearGithub])
 
   const refreshRepos = useCallback(async () => {
-    if (!token) return
-    setRepos(await listRepos(token))
-  }, [token])
+    if (!grantRef.current) return
+    setRepos(await listRepos(await ensureAccess()))
+  }, [ensureAccess])
 
   const selectRepo = useCallback(
     async (fullName: string) => {
-      if (!token) return
+      if (!grantRef.current) return
       setError(null)
       setBusy('Reading repository')
       try {
-        await loadRepo(token, fullName)
+        await loadRepo(await ensureAccess(), fullName)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not read that repository')
         throw cause
@@ -263,24 +318,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [loadRepo, token],
+    [ensureAccess, loadRepo],
   )
 
   const forkRepo = useCallback(async () => {
-    if (!token || !profile) return
+    if (!grantRef.current || !profile) return
     setError(null)
     setBusy('Forking repository')
     try {
-      const fullName = await forkUpstream(token, profile.login)
-      await loadRepo(token, fullName)
-      setRepos(await listRepos(token))
+      const access = await ensureAccess()
+      const fullName = await forkUpstream(access, profile.login)
+      await loadRepo(access, fullName)
+      setRepos(await listRepos(access))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not fork the repository')
       throw cause
     } finally {
       setBusy(null)
     }
-  }, [loadRepo, profile, token])
+  }, [ensureAccess, loadRepo, profile])
 
   const saveEntry = useCallback(
     (entry: DraftEntry) => {
@@ -305,13 +361,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (message: string) => {
       if (!snapshot) throw new Error('No repository is loaded')
       const changes = planCommit(snapshot, draft)
-      if (!token || !repo) throw new Error('Sign in and choose a repository first.')
+      if (!grantRef.current || !repo) throw new Error('Sign in and choose a repository first.')
       if (changes.length === 0) throw new Error('Nothing has changed')
       setError(null)
       setBusy('Pushing configuration')
       try {
-        await commitFiles(token, repo, snapshot.branch, message, changes)
-        await loadRepo(token, repo)
+        const access = await ensureAccess()
+        await commitFiles(access, repo, snapshot.branch, message, changes)
+        await loadRepo(access, repo)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'The commit failed')
         throw cause
@@ -319,17 +376,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [draft, loadRepo, repo, snapshot, token],
+    [draft, ensureAccess, loadRepo, repo, snapshot],
   )
 
   const runWorkflow = useCallback(
     async (workflow: string, inputs: Record<string, string>) => {
-      if (!token || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
+      if (!grantRef.current || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
       setError(null)
       setBusy('Starting workflow')
       try {
-        await dispatchWorkflow(token, repo, workflow, snapshot.branch, inputs)
-        await loadRepo(token, repo)
+        const access = await ensureAccess()
+        await dispatchWorkflow(access, repo, workflow, snapshot.branch, inputs)
+        await loadRepo(access, repo)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not start the workflow')
         throw cause
@@ -337,17 +395,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [loadRepo, repo, snapshot, token],
+    [ensureAccess, loadRepo, repo, snapshot],
   )
 
   const enableWorkflow = useCallback(
     async (id: number, enabled: boolean) => {
-      if (!snapshot || !token || !repo) throw new Error('Sign in and choose a repository first.')
+      if (!snapshot || !grantRef.current || !repo) throw new Error('Sign in and choose a repository first.')
       setError(null)
       setBusy(enabled ? 'Enabling workflow' : 'Disabling workflow')
       try {
-        await setWorkflowEnabled(token, repo, id, enabled)
-        await loadRepo(token, repo)
+        const access = await ensureAccess()
+        await setWorkflowEnabled(access, repo, id, enabled)
+        await loadRepo(access, repo)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not change the workflow')
         throw cause
@@ -355,7 +414,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [loadRepo, repo, snapshot, token],
+    [ensureAccess, loadRepo, repo, snapshot],
   )
 
   const gitlabToken = useCallback(async () => (await Secrets.getSecret({ key: 'gitlab' })).value, [])
@@ -367,22 +426,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const applyGitlabProject = useCallback(
     async (project: { id: string; path: string }, importing: boolean) => {
-      if (!token || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
+      if (!grantRef.current || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
       const gitlab = await gitlabToken()
       if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+      const access = await ensureAccess()
       const changes = gitlabProjectChanges(snapshot.workflowFiles, project)
       if (changes.length > 0) {
         setBusy('Writing the release project')
-        await commitFiles(token, repo, snapshot.branch, `Publish releases to ${project.path}`, changes)
+        await commitFiles(access, repo, snapshot.branch, `Publish releases to ${project.path}`, changes)
       }
       setBusy('Saving the GitLab token to GitHub')
-      await setActionsSecret(token, repo, 'GITLAB_TOKEN', gitlab)
-      await loadRepo(token, repo)
+      await setActionsSecret(access, repo, 'GITLAB_TOKEN', gitlab)
+      await loadRepo(access, repo)
       return importing
         ? `Release project ${project.path} is saved. GitLab is still importing the repository.`
         : `Releases will publish to ${project.path}.`
     },
-    [gitlabToken, loadRepo, repo, snapshot, token],
+    [ensureAccess, gitlabToken, loadRepo, repo, snapshot],
   )
 
   const listGitlabProjects = useCallback(async () => {
@@ -393,16 +453,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const createGitlabReleaseProject = useCallback(
     async (name: string) => {
-      if (!token || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
+      if (!grantRef.current || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
       const gitlab = await gitlabToken()
       if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
       setError(null)
       setBusy('Creating the GitLab project')
       try {
+        const access = await ensureAccess()
         const created = await createReleaseProject(gitlab, name, {
           fullName: repo,
           isPrivate: snapshot.isPrivate,
-          githubToken: token,
+          githubToken: access,
         })
         return await applyGitlabProject(
           { id: String(created.id), path: created.pathWithNamespace },
@@ -415,7 +476,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [applyGitlabProject, repo, snapshot, token],
+    [applyGitlabProject, ensureAccess, repo, snapshot],
   )
 
   const configureGitlabRelease = useCallback(
