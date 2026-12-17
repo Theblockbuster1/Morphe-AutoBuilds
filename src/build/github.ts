@@ -1,0 +1,387 @@
+import { parseArchConfig, parsePatchConfig } from './config'
+import { request, requestJson, requestOk } from './http'
+import { UPSTREAM_REPO } from './model'
+import type { AppFileRef, FileChange, RemoteSnapshot, RunInfo, WorkflowInfo } from './model'
+
+export interface RepoChoice {
+  fullName: string
+  isPrivate: boolean
+  defaultBranch: string
+  description: string | null
+}
+
+export interface Profile {
+  login: string
+  name: string | null
+  avatarUrl: string
+}
+
+export interface DeviceStart {
+  deviceCode: string
+  userCode: string
+  verificationUri: string
+  interval: number
+}
+
+const SCOPE = 'repo workflow read:user'
+
+export async function fetchProfile(token: string): Promise<Profile> {
+  const user = await requestJson<{ login: string; name?: string | null; avatar_url?: string }>('https://api.github.com/user', {
+    headers: ghHeaders(token),
+  })
+  return { login: user.login, name: user.name ?? null, avatarUrl: user.avatar_url ?? '' }
+}
+
+export async function startDeviceFlow(clientId: string): Promise<DeviceStart> {
+  const body = await requestJson<{
+    device_code: string
+    user_code: string
+    verification_uri: string
+    interval?: number
+  }>('https://github.com/login/device/code', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: clientId, scope: SCOPE }),
+  })
+  return {
+    deviceCode: body.device_code,
+    userCode: body.user_code,
+    verificationUri: body.verification_uri,
+    interval: body.interval ?? 5,
+  }
+}
+
+export async function pollDeviceFlow(clientId: string, start: DeviceStart, signal: AbortSignal): Promise<string> {
+  let interval = start.interval
+  while (!signal.aborted) {
+    await sleep(interval * 1000, signal)
+    const response = await request('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: clientId,
+        device_code: start.deviceCode,
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      }),
+    })
+    const body = JSON.parse(response.text) as { access_token?: string; error?: string; error_description?: string }
+    if (body.access_token) return body.access_token
+    if (body.error === 'authorization_pending') continue
+    if (body.error === 'slow_down') {
+      interval += 5
+      continue
+    }
+    throw new Error(body.error_description || body.error || 'GitHub did not authorize this device')
+  }
+  throw new Error('Sign-in cancelled')
+}
+
+export async function listRepos(token: string): Promise<RepoChoice[]> {
+  const repos: RepoChoice[] = []
+  for (let page = 1; page <= 4; page += 1) {
+    const batch = await requestJson<{ name: string; full_name: string; private: boolean; default_branch: string; description: string | null; owner: { login: string } }[]>(
+      `https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner`,
+      { headers: ghHeaders(token) },
+    )
+    for (const repo of batch) {
+      repos.push({
+        fullName: repo.full_name,
+        isPrivate: repo.private,
+        defaultBranch: repo.default_branch,
+        description: repo.description,
+      })
+    }
+    if (batch.length < 100) break
+  }
+  return repos
+}
+
+export async function forkUpstream(token: string, login: string): Promise<string> {
+  await requestOk(`https://api.github.com/repos/${UPSTREAM_REPO}/forks`, {
+    method: 'POST',
+    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  const fullName = `${login}/Morphe-AutoBuilds`
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await request(`https://api.github.com/repos/${fullName}`, { headers: ghHeaders(token) })
+    if (response.status === 200) return fullName
+    await sleep(1500)
+  }
+  return fullName
+}
+
+export async function readRepo(
+  token: string,
+  fullName: string,
+  onProgress: (done: number, total: number) => void,
+): Promise<RemoteSnapshot> {
+  const repo = await requestJson<{ default_branch: string; private: boolean }>(`https://api.github.com/repos/${fullName}`, {
+    headers: ghHeaders(token),
+  })
+  const tree = await requestJson<{ truncated?: boolean; tree: { path: string; type: string }[] }>(
+    `https://api.github.com/repos/${fullName}/git/trees/${repo.default_branch}?recursive=1`,
+    { headers: ghHeaders(token) },
+  )
+  if (tree.truncated) throw new Error('This repository is too large to read in one pass.')
+  const paths = tree.tree
+    .filter((item) => item.type === 'blob' && wanted(item.path))
+    .map((item) => item.path)
+  let done = 0
+  onProgress(0, paths.length)
+  const texts = new Map<string, string>()
+  await mapPool(paths, 8, async (path) => {
+    try {
+      texts.set(path, await readText(token, fullName, repo.default_branch, path, repo.private))
+    } catch {
+      // A single unreadable app file should not block the rest of the configuration.
+    } finally {
+      done += 1
+      onProgress(done, paths.length)
+    }
+  })
+  const [workflows, runs] = await Promise.all([
+    readWorkflows(token, fullName).catch(() => []),
+    readRuns(token, fullName).catch(() => []),
+  ])
+  return snapshotFromFiles(fullName, repo.default_branch, repo.private, texts, workflows, runs)
+}
+
+export async function commitFiles(token: string, fullName: string, branch: string, message: string, changes: FileChange[]): Promise<void> {
+  const ref = await requestJson<{ object: { sha: string } }>(`https://api.github.com/repos/${fullName}/git/ref/heads/${branch}`, {
+    headers: ghHeaders(token),
+  })
+  const current = await requestJson<{ tree: { sha: string } }>(`https://api.github.com/repos/${fullName}/git/commits/${ref.object.sha}`, {
+    headers: ghHeaders(token),
+  })
+  const tree = []
+  for (const change of changes) {
+    if (change.content == null) {
+      tree.push({ path: change.path, mode: '100644', type: 'blob', sha: null })
+      continue
+    }
+    const blob = await requestJson<{ sha: string }>(`https://api.github.com/repos/${fullName}/git/blobs`, {
+      method: 'POST',
+      headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: change.content, encoding: 'utf-8' }),
+    })
+    tree.push({ path: change.path, mode: '100644', type: 'blob', sha: blob.sha })
+  }
+  const nextTree = await requestJson<{ sha: string }>(`https://api.github.com/repos/${fullName}/git/trees`, {
+    method: 'POST',
+    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base_tree: current.tree.sha, tree }),
+  })
+  const commit = await requestJson<{ sha: string }>(`https://api.github.com/repos/${fullName}/git/commits`, {
+    method: 'POST',
+    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, tree: nextTree.sha, parents: [ref.object.sha] }),
+  })
+  await requestOk(`https://api.github.com/repos/${fullName}/git/refs/heads/${branch}`, {
+    method: 'PATCH',
+    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sha: commit.sha }),
+  })
+}
+
+export async function dispatchWorkflow(token: string, fullName: string, workflow: string, ref: string, inputs: Record<string, string>): Promise<void> {
+  await requestOk(`https://api.github.com/repos/${fullName}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, {
+    method: 'POST',
+    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref, inputs }),
+  })
+}
+
+export async function setWorkflowEnabled(token: string, fullName: string, id: number, enabled: boolean): Promise<void> {
+  await requestOk(`https://api.github.com/repos/${fullName}/actions/workflows/${id}/${enabled ? 'enable' : 'disable'}`, {
+    method: 'PUT',
+    headers: ghHeaders(token),
+  })
+}
+
+export function customSourceUrls(input: string): { repo: string | null; name: string; urls: string[] } {
+  const raw = input.trim()
+  if (!raw) throw new Error('Enter a repository or a patches JSON link.')
+  if (/^https?:\/\//i.test(raw)) {
+    if (/\.json(\?.*)?$/i.test(raw)) {
+      return { repo: null, name: decodeURIComponent(raw.split('/').pop() ?? raw), urls: [raw] }
+    }
+    const match = raw.match(/github\.com\/([\w.-]+)\/([\w.-]+)/i)
+    if (!match) throw new Error('Use owner/repo or a link to a patches JSON file.')
+    return repoUrls(`${match[1]}/${match[2].replace(/\.git$/, '')}`)
+  }
+  if (/^[\w.-]+\/[\w.-]+$/.test(raw)) return repoUrls(raw)
+  throw new Error('Use owner/repo or a link to a patches JSON file.')
+}
+
+function repoUrls(repo: string): { repo: string; name: string; urls: string[] } {
+  return {
+    repo,
+    name: repo,
+    urls: [
+      `https://raw.githubusercontent.com/${repo}/main/patches-list.json`,
+      `https://raw.githubusercontent.com/${repo}/master/patches-list.json`,
+    ],
+  }
+}
+
+function snapshotFromFiles(
+  fullName: string,
+  branch: string,
+  isPrivate: boolean,
+  texts: Map<string, string>,
+  workflows: WorkflowInfo[],
+  runs: RunInfo[],
+): RemoteSnapshot {
+  const sources: Record<string, unknown> = {}
+  const sourceText: Record<string, string> = {}
+  const patchText: Record<string, string> = {}
+  const appFiles: AppFileRef[] = []
+  for (const [path, text] of texts) {
+    if (path.startsWith('sources/') && path.endsWith('.json')) {
+      const name = path.slice('sources/'.length, -'.json'.length)
+      sourceText[path] = text
+      try {
+        sources[name] = JSON.parse(text)
+      } catch {
+        // Leave an unreadable source out of the picker.
+      }
+    } else if (path.startsWith('patches/') && path.endsWith('.txt')) {
+      patchText[path] = text
+    } else if (path.startsWith('apps/') && path.endsWith('.json')) {
+      const ref = appRef(path, text)
+      if (ref) appFiles.push(ref)
+    }
+  }
+  return {
+    fullName,
+    branch,
+    isPrivate,
+    patchList: parseMaybe(texts.get('patch-config.json'), parsePatchConfig, []),
+    archList: parseMaybe(texts.get('arch-config.json'), parseArchConfig, []),
+    sources,
+    sourceText,
+    patchText,
+    appFiles,
+    workflowYml: texts.get('.github/workflows/patch.yml') ?? '',
+    workflows,
+    runs,
+  }
+}
+
+function appRef(path: string, text: string): AppFileRef | null {
+  const match = path.match(/^apps\/([^/]+)\/([^/]+)\.json$/)
+  if (!match) return null
+  try {
+    const json = JSON.parse(text) as { package?: string }
+    if (!json.package) return null
+    return { path, mirror: match[1], appName: match[2], packageName: json.package }
+  } catch {
+    return null
+  }
+}
+
+function wanted(path: string): boolean {
+  if (path === 'patch-config.json' || path === 'arch-config.json' || path === '.github/workflows/patch.yml') return true
+  if (path.startsWith('sources/') && path.endsWith('.json')) return true
+  if (path.startsWith('patches/') && path.endsWith('.txt')) return true
+  return /^apps\/[^/]+\/[^/]+\.json$/.test(path)
+}
+
+async function readText(token: string, fullName: string, branch: string, path: string, isPrivate: boolean): Promise<string> {
+  if (!isPrivate) {
+    const raw = await request(`https://raw.githubusercontent.com/${fullName}/${branch}/${path}`)
+    if (raw.status === 200) return raw.text
+  }
+  const encoded = path.split('/').map(encodeURIComponent).join('/')
+  const response = await requestOk(`https://api.github.com/repos/${fullName}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, {
+    headers: { ...ghHeaders(token), Accept: 'application/vnd.github.raw' },
+  })
+  return response.text
+}
+
+async function readWorkflows(token: string, fullName: string): Promise<WorkflowInfo[]> {
+  const body = await requestJson<{ workflows: { id: number; name: string; path: string; state: string }[] }>(
+    `https://api.github.com/repos/${fullName}/actions/workflows?per_page=50`,
+    { headers: ghHeaders(token) },
+  )
+  return body.workflows.map((workflow) => ({
+    id: workflow.id,
+    name: workflow.name,
+    path: workflow.path,
+    state: workflow.state,
+  }))
+}
+
+async function readRuns(token: string, fullName: string): Promise<RunInfo[]> {
+  const body = await requestJson<{
+    workflow_runs: {
+      id: number
+      name?: string
+      status: string
+      conclusion: string | null
+      html_url: string
+      created_at: string
+      event: string
+      head_branch?: string
+    }[]
+  }>(`https://api.github.com/repos/${fullName}/actions/runs?per_page=20`, { headers: ghHeaders(token) })
+  return body.workflow_runs.map((run) => ({
+    id: run.id,
+    name: run.name ?? 'Workflow',
+    status: run.status,
+    conclusion: run.conclusion,
+    htmlUrl: run.html_url,
+    createdAt: run.created_at,
+    event: run.event,
+    branch: run.head_branch ?? '',
+  }))
+}
+
+function parseMaybe<T>(text: string | undefined, parse: (value: string) => T, fallback: T): T {
+  if (!text) return fallback
+  try {
+    return parse(text)
+  } catch {
+    return fallback
+  }
+}
+
+function ghHeaders(token: string): Record<string, string> {
+  return {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+  }
+}
+
+async function mapPool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      await fn(items[index])
+    }
+  })
+  await Promise.all(workers)
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Sign-in cancelled'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('Sign-in cancelled'))
+    }
+    signal?.addEventListener('abort', onAbort)
+  })
+}

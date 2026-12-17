@@ -1,0 +1,228 @@
+import { useEffect, useState } from 'react'
+import { overrideSummary, parseGitlabProject } from '@/build/config'
+import { loadGitlabReleases, type GitlabRelease } from '@/build/gitlab'
+import { useSession } from '@/build/session'
+import type { DraftEntry } from '@/build/model'
+import { Badge, BottomSheet, Button, Card, ListItem, Switch, TextField } from '@/ui/primitives'
+import { Scaffold, SectionHeader, TopAppBar } from '@/ui/layout'
+import { useSnackbar } from '@/ui/primitives'
+
+export function BuildsScreen() {
+  const session = useSession()
+  const { show } = useSnackbar()
+  const [confirm, setConfirm] = useState(false)
+  const [force, setForce] = useState(false)
+  const [manual, setManual] = useState<DraftEntry | null>(null)
+  const [version, setVersion] = useState('')
+  const [replace, setReplace] = useState(true)
+  const [releases, setReleases] = useState<GitlabRelease[] | null>(null)
+  const [releasePage, setReleasePage] = useState<string | null>(null)
+  const changes = session.plannedChanges()
+  const project = session.snapshot ? parseGitlabProject(session.snapshot.workflowYml) : null
+
+  useEffect(() => {
+    setManual(session.draft[0] ?? null)
+  }, [session.draft])
+
+  const push = async () => {
+    try {
+      await session.push('Update auto-build configuration')
+      setConfirm(false)
+      show({ message: session.demo ? 'Saved in the preview repository.' : 'Pushed to the default branch.' })
+    } catch (error) {
+      show({ message: error instanceof Error ? error.message : 'The commit failed.' })
+    }
+  }
+
+  const loadReleases = async () => {
+    if (!project) {
+      show({ message: 'patch.yml does not name a GitLab project.' })
+      return
+    }
+    try {
+      const token = await session.gitlabToken()
+      const listing = await loadGitlabReleases(project.id, project.path, token)
+      setReleases(listing.releases)
+      setReleasePage(listing.pageUrl)
+    } catch (error) {
+      show({ message: error instanceof Error ? error.message : 'Could not load releases.' })
+    }
+  }
+
+  return (
+    <Scaffold appBar={<TopAppBar title="Builds" subtitle={session.demo ? 'Preview repository' : (session.repo ?? 'No repository')} />}>
+      {session.error && <p className="md-body-medium px-4 pt-4 text-error">{session.error}</p>}
+      {session.busy && <p className="md-body-medium px-4 pt-4 text-on-surface-variant">{session.busy}</p>}
+
+      <SectionHeader>Draft</SectionHeader>
+      {session.draft.length === 0 ? (
+        <p className="md-body-medium px-4 text-on-surface-variant">Open an app and add it to the build. Nothing is committed until you push.</p>
+      ) : (
+        <Card variant="outlined" className="mx-4 overflow-hidden p-0">
+          {session.draft.map((entry) => (
+            <ListItem
+              key={entry.packageName}
+              headline={entry.displayName}
+              supporting={`${entry.appName} · ${entry.sourceName} · ${entry.arches.join(', ')} · ${overrideSummary(entry.overrides)}`}
+            />
+          ))}
+        </Card>
+      )}
+      <div className="mx-4 mt-3">
+        <Button fullWidth icon="send" disabled={changes.length === 0 || Boolean(session.busy)} onClick={() => setConfirm(true)}>
+          Push configuration
+        </Button>
+        <p className="md-body-small mt-2 text-on-surface-variant">
+          {changes.length === 0 ? 'The draft matches the repository.' : `${changes.length} file${changes.length === 1 ? '' : 's'} will change on ${session.snapshot?.branch ?? 'the default branch'}.`}
+        </p>
+      </div>
+
+      <SectionHeader>Actions</SectionHeader>
+      <Card variant="outlined" className="mx-4 overflow-hidden p-0">
+        {(session.snapshot?.workflows ?? []).map((workflow) => (
+          <ListItem
+            key={workflow.id}
+            headline={workflow.name}
+            supporting={workflow.path}
+            trailing={
+              <Switch
+                checked={workflow.state === 'active'}
+                label={workflow.name}
+                onCheckedChange={(enabled) => void session.enableWorkflow(workflow.id, enabled)}
+              />
+            }
+          />
+        ))}
+      </Card>
+      <div className="mx-4 mt-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <p className="md-body-medium text-on-surface">Force a full rebuild</p>
+          <Switch checked={force} label="Force a full rebuild" onCheckedChange={setForce} />
+        </div>
+        <Button
+          variant="tonal"
+          icon="refresh"
+          disabled={Boolean(session.busy)}
+          onClick={() =>
+            void session.runWorkflow('patch.yml', { force_full_rebuild: force ? 'true' : 'false' }).then(
+              () => show({ message: 'Daily build queued.' }),
+              (error: unknown) => show({ message: error instanceof Error ? error.message : 'Could not start the daily build.' }),
+            )
+          }
+        >
+          Run daily build
+        </Button>
+      </div>
+
+      {session.draft.length > 0 && manual && (
+        <Card variant="outlined" className="mx-4 mt-3 p-3">
+          <p className="md-title-small mb-2 text-on-surface">Build one app</p>
+          <div className="mb-2 flex flex-wrap gap-2">
+            {session.draft.map((entry) => (
+              <Button key={entry.packageName} variant={manual.packageName === entry.packageName ? 'filled' : 'outlined'} onClick={() => setManual(entry)}>
+                {entry.displayName}
+              </Button>
+            ))}
+          </div>
+          <TextField label="Version" value={version} onChange={(event) => setVersion(event.target.value)} helper="Leave empty for the latest download." />
+          <div className="mt-3 flex items-center justify-between">
+            <p className="md-body-medium">Replace the release asset</p>
+            <Switch checked={replace} label="Replace the release asset" onCheckedChange={setReplace} />
+          </div>
+          <Button
+            className="mt-3"
+            icon="send"
+            disabled={Boolean(session.busy)}
+            onClick={() =>
+              void session
+                .runWorkflow('manual-patch.yml', {
+                  app_name: manual.appName,
+                  source: manual.sourceName,
+                  version,
+                  architecture: manual.arches[0] ?? 'arm64-v8a',
+                  replace_in_release: replace ? 'true' : 'false',
+                })
+                .then(
+                  () => show({ message: `Queued ${manual.displayName}.` }),
+                  (error: unknown) => show({ message: error instanceof Error ? error.message : 'Could not start the manual build.' }),
+                )
+            }
+          >
+            Run manual build
+          </Button>
+        </Card>
+      )}
+
+      <SectionHeader>Recent runs</SectionHeader>
+      <Card variant="outlined" className="mx-4 overflow-hidden p-0">
+        {(session.snapshot?.runs ?? []).slice(0, 8).map((run) => (
+          <ListItem
+            key={run.id}
+            headline={run.name}
+            supporting={`${run.status}${run.conclusion ? ` · ${run.conclusion}` : ''} · ${run.event}`}
+            onClick={() => window.open(run.htmlUrl, '_blank', 'noopener')}
+          />
+        ))}
+        {(session.snapshot?.runs.length ?? 0) === 0 && <ListItem headline="No runs yet" />}
+      </Card>
+
+      <SectionHeader>Releases</SectionHeader>
+      <div className="mx-4">
+        <p className="md-body-small mb-2 text-on-surface-variant">
+          {project ? `GitLab project ${project.id}${project.path ? ` (${project.path})` : ''}` : 'No GitLab project id in patch.yml.'}
+        </p>
+        <Button variant="tonal" icon="download" onClick={() => void loadReleases()} disabled={!project}>
+          Load releases
+        </Button>
+        {releasePage && (
+          <Button className="ml-2" variant="outlined" icon="open-in-new" onClick={() => window.open(releasePage, '_blank', 'noopener')}>
+            Open page
+          </Button>
+        )}
+        {releases && (
+          <div className="mt-3 flex flex-col gap-2">
+            {releases.map((release) => (
+              <Card key={release.tag || release.name} variant="outlined" className="p-3">
+                <p className="md-title-small">{release.name}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {release.assets.map((asset) => (
+                    <Badge key={asset.url} tone="neutral">
+                      <a href={asset.url} target="_blank" rel="noreferrer">
+                        {asset.name}
+                      </a>
+                    </Badge>
+                  ))}
+                  {release.assets.length === 0 && <span className="md-body-small text-on-surface-variant">No assets</span>}
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <BottomSheet open={confirm} onClose={() => setConfirm(false)} title="Push configuration">
+        <div className="px-6 pb-6">
+          <p className="md-body-medium text-on-surface-variant">
+            {session.demo
+              ? 'This preview has no GitHub repository. The commit is applied locally so you can see the files change.'
+              : `One commit on ${session.snapshot?.branch ?? 'the default branch'} of ${session.repo}.`}
+          </p>
+          <ul className="md-body-small mt-3 list-disc pl-5 text-on-surface">
+            {changes.map((change) => (
+              <li key={change.path}>{change.content == null ? `Delete ${change.path}` : change.path}</li>
+            ))}
+          </ul>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button variant="text" onClick={() => setConfirm(false)}>
+              Cancel
+            </Button>
+            <Button icon="send" onClick={() => void push()}>
+              Push
+            </Button>
+          </div>
+        </div>
+      </BottomSheet>
+      <div className="h-6" />
+    </Scaffold>
+  )
+}
