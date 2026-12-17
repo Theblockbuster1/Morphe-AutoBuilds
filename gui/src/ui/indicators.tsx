@@ -167,7 +167,7 @@ export function AppIcon({
   }, []);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !packageName) return;
     let cancelled = false;
 
     /*

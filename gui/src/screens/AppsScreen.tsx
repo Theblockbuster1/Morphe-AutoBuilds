@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import type { AppMatch, RegistryPackage, Verdict } from '@/core/compatibility';
+import { describePackage, type AppMatch, type RegistryPackage, type Verdict } from '@/core/compatibility';
 import { STORE_CATEGORIES } from '@/registry/schema';
 import { useStore, type BrowseEntry, type Filters } from '@/state/store';
 import { AppDetail } from '@/screens/AppDetail';
@@ -28,6 +28,7 @@ import {
   useSnackbar,
 } from '@/ui/primitives';
 import { AppIcon, VERDICT_PRESENTATION } from '@/ui/indicators';
+import { useNavigation } from '@/ui/navigation';
 import { BuildConfig } from '@/screens/BuildConfig';
 
 /**
@@ -161,7 +162,12 @@ export function AppsScreen() {
     patchedCount,
     toggleHidden,
     setPatched,
+    queuedPackages,
+    index,
+    ready,
+    lastScanAt,
   } = useStore();
+  const { focusPackage, clearFocus } = useNavigation();
   const { show } = useSnackbar();
 
   const [selected, setSelected] = useState<AppMatch | null>(null);
@@ -180,8 +186,40 @@ export function AppsScreen() {
     filters.sort,
     filters.status,
     filters.category,
-    filters.patched,
+    filters.toBePatched,
     filters.showHidden,
+  ]);
+
+  // A tap on the Builds list lands here and opens that app's sheet.
+  useEffect(() => {
+    if (!focusPackage) return;
+    const installed = matches.find((match) => match.app.packageName === focusPackage);
+    if (installed) {
+      setRegistryPackage(null);
+      setSelected(installed);
+      clearFocus();
+      return;
+    }
+    const scanSettled = lastScanAt != null || Boolean(error);
+    if (!ready || scanning || !scanSettled || !index) return;
+    if (index.allPackages.has(focusPackage) || index.snapshot.store?.[focusPackage]) {
+      setSelected(null);
+      setRegistryPackage(describePackage(focusPackage, index));
+      clearFocus();
+      return;
+    }
+    setFilters({ query: focusPackage, browseMode: 'all' });
+    clearFocus();
+  }, [
+    focusPackage,
+    matches,
+    index,
+    ready,
+    scanning,
+    lastScanAt,
+    error,
+    clearFocus,
+    setFilters,
   ]);
 
   const visibleMatches = useMemo(
@@ -237,7 +275,7 @@ export function AppsScreen() {
   const activeFilterCount =
     (filters.status !== 'all' ? 1 : 0) +
     (filters.category !== 'all' ? 1 : 0) +
-    (filters.patched !== 'all' ? 1 : 0) +
+    (filters.toBePatched ? 1 : 0) +
     (filters.showHidden ? 1 : 0) +
     (filters.patchableOnly ? 0 : 1) +
     (filters.includeSystem ? 1 : 0) +
@@ -261,15 +299,17 @@ export function AppsScreen() {
       ? filters.category
       : filters.browseMode === 'all'
         ? 'Installed and available'
-        : filters.patchableOnly
-          ? 'Patchable apps'
-          : 'All installed apps';
+        : filters.toBePatched
+          ? 'To be Patched'
+          : filters.patchableOnly
+            ? 'Patchable apps'
+            : 'All installed apps';
 
   const filtersAreActive =
     filters.query !== '' ||
     filters.status !== 'all' ||
     filters.category !== 'all' ||
-    filters.patched !== 'all' ||
+    filters.toBePatched ||
     filters.showHidden ||
     !filters.patchableOnly ||
     filters.includeSystem ||
@@ -283,7 +323,7 @@ export function AppsScreen() {
       includeSplits: true,
       status: 'all',
       category: 'all',
-      patched: 'all',
+      toBePatched: false,
       showHidden: false,
     });
 
@@ -375,8 +415,8 @@ export function AppsScreen() {
             />
           </div>
 
-          {/* The filter row mirrors the community site: category + status
-              dropdowns, then the two states that only exist on this device. */}
+          {/* Category and status match the community site. "To be Patched" is
+              the auto-build membership, not the on-device patched mark. */}
           <div className="flex flex-wrap items-center gap-2 px-4 pb-3 pt-1">
             <FilterPill
               icon="tune"
@@ -392,14 +432,12 @@ export function AppsScreen() {
             />
             <span className="hidden h-5 w-px flex-none bg-outline-variant sm:block" aria-hidden="true" />
             <Chip
-              icon="check-circle"
-              selected={filters.patched === 'patched'}
+              icon="install"
+              selected={filters.toBePatched}
               checkOnSelect={false}
-              onClick={() =>
-                setFilters({ patched: filters.patched === 'patched' ? 'all' : 'patched' })
-              }
+              onClick={() => setFilters({ toBePatched: !filters.toBePatched })}
             >
-              Patched{patchedCount ? ` · ${patchedCount}` : ''}
+              To be Patched{queuedPackages.size ? ` · ${queuedPackages.size}` : ''}
             </Chip>
             <Chip
               icon={filters.showHidden ? 'visibility' : 'visibility-off'}
@@ -1025,16 +1063,12 @@ function FilterSheet({
           />
         </div>
 
-        <div className="mt-6">
-          <p className="md-title-small mb-2 text-on-surface">Patched</p>
-          <Segmented
-            value={filters.patched}
-            onChange={(patched) => setFilters({ patched })}
-            options={[
-              { value: 'all', label: 'All' },
-              { value: 'patched', label: 'Patched' },
-              { value: 'unpatched', label: 'Not patched' },
-            ]}
+        <div className="mt-2">
+          <ToggleRow
+            label="To be Patched"
+            description="Apps in the draft, or already in the auto build on the repository."
+            checked={filters.toBePatched}
+            onChange={(toBePatched) => setFilters({ toBePatched })}
           />
         </div>
 
@@ -1064,7 +1098,7 @@ function FilterSheet({
                 sort: 'name',
                 status: 'all',
                 category: 'all',
-                patched: 'all',
+                toBePatched: false,
                 showHidden: false,
               })
             }

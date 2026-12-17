@@ -1,8 +1,9 @@
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, type ErrorInfo, type ReactNode } from 'react';
 import { installGlobalHandlers, log } from '@/diagnostics/logger';
-import { SessionProvider } from '@/build/session';
+import { packagesInAutoBuild } from '@/build/config';
+import { SessionProvider, useSession } from '@/build/session';
 import { AppsScreen } from '@/screens/AppsScreen';
 import { BuildsScreen } from '@/screens/BuildsScreen';
 import { LogsScreen } from '@/screens/LogsScreen';
@@ -10,7 +11,8 @@ import { SettingsScreen } from '@/screens/SettingsScreen';
 import { SourcesScreen } from '@/screens/SourcesScreen';
 import { StoreProvider, useStore } from '@/state/store';
 import { ThemeProvider } from '@/theme/ThemeProvider';
-import { NavigationBar, type Destination } from '@/ui/layout';
+import { NavigationBar } from '@/ui/layout';
+import { NavigationProvider, useNavigation } from '@/ui/navigation';
 import { Button, EmptyState, SnackbarProvider } from '@/ui/primitives';
 import { dismissTopLayer, useDismissableLayer } from '@/ui/layers';
 
@@ -71,9 +73,11 @@ export default function App() {
       <SnackbarProvider>
         <StoreProvider>
           <SessionProvider>
-            <ErrorBoundary>
-              <Shell />
-            </ErrorBoundary>
+            <NavigationProvider>
+              <ErrorBoundary>
+                <Shell />
+              </ErrorBoundary>
+            </NavigationProvider>
           </SessionProvider>
         </StoreProvider>
       </SnackbarProvider>
@@ -81,8 +85,23 @@ export default function App() {
   );
 }
 
+function SyncQueuedPackages() {
+  const session = useSession();
+  const { setQueuedPackages } = useStore();
+  const packages = useMemo(
+    () => packagesInAutoBuild(session.snapshot, session.draft),
+    [session.snapshot, session.draft],
+  );
+
+  useEffect(() => {
+    setQueuedPackages(packages);
+  }, [packages, setQueuedPackages]);
+
+  return null;
+}
+
 function Shell() {
-  const [destination, setDestination] = useState<Destination>('apps');
+  const { destination, setDestination } = useNavigation();
   const { logsOpen, setLogsOpen } = useStore();
 
   // The overlay is rendered here rather than inside a screen, so it registers
@@ -110,6 +129,7 @@ function Shell() {
 
   return (
     <div className="h-full">
+      <SyncQueuedPackages />
       {/* Morphe Manager's soft colour fields, behind every screen. */}
       <div className="app-ambient" aria-hidden="true">
         <span className="app-orb app-orb-a" />
