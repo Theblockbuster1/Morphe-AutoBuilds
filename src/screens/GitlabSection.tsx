@@ -94,12 +94,6 @@ export function GitlabSection() {
             </>
           ) : (
             <>
-              <TextField
-                label="GitLab application id"
-                value={session.gitlabClientId}
-                onChange={(event) => session.setGitlabClientId(event.target.value)}
-                helper="Built in for this app. Replace it only to use your own OAuth app."
-              />
               <Button icon="open-in-new" loading={gitlabBusy} onClick={startSignIn}>
                 Sign in with GitLab
               </Button>
