@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { parseGitlabProject } from '@/build/config'
 import { gitlabClientId, type GitlabDeviceStart, type GitlabProject } from '@/build/gitlab'
 import { useSession } from '@/build/session'
+import { DeviceSignIn } from '@/screens/DeviceSignIn'
 import { Button, Card, ListItem, TextField, useSnackbar } from '@/ui/primitives'
 import { SectionHeader } from '@/ui/layout'
 
@@ -12,6 +13,8 @@ export function GitlabSection() {
   const [name, setName] = useState('morphe-apps')
   const [projects, setProjects] = useState<GitlabProject[] | null>(null)
   const [device, setDevice] = useState<GitlabDeviceStart | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const gitlabBusy = session.busy === 'Starting GitLab sign-in' || session.busy === 'Waiting for GitLab'
   const current = session.snapshot ? parseGitlabProject(session.snapshot.workflowYml) : null
   const signedIn = session.gitlabSignedIn
 
@@ -42,6 +45,7 @@ export function GitlabSection() {
 
   const startSignIn = () => {
     const clientId = gitlabClientId(session.gitlabClientId)
+    setFailure(null)
     void session.beginGitlabDeviceFlow(clientId).then(
       (start) => {
         setDevice(start)
@@ -51,10 +55,17 @@ export function GitlabSection() {
             setDevice(null)
             show({ message: 'Signed in to GitLab.' })
           },
-          () => setDevice(null),
+          (error: unknown) => {
+            const message = error instanceof Error ? error.message : 'GitLab sign-in failed.'
+            if (message !== 'Sign-in cancelled') setFailure(message)
+          },
         )
       },
-      (error: unknown) => show({ message: error instanceof Error ? error.message : 'Could not start GitLab sign-in.' }),
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : 'Could not start GitLab sign-in.'
+        setFailure(message)
+        show({ message })
+      },
     )
   }
 
@@ -89,14 +100,11 @@ export function GitlabSection() {
                 onChange={(event) => session.setGitlabClientId(event.target.value)}
                 helper="Built in for this app. Replace it only to use your own OAuth app."
               />
-              <Button icon="open-in-new" disabled={Boolean(session.busy)} onClick={startSignIn}>
+              <Button icon="open-in-new" loading={gitlabBusy} onClick={startSignIn}>
                 Sign in with GitLab
               </Button>
-              {device && (
-                <p className="md-body-medium text-on-surface">
-                  Enter <strong>{device.userCode}</strong> at {device.verificationUri}
-                </p>
-              )}
+              {failure && <p className="md-body-medium text-error">{failure}</p>}
+              {device && <DeviceSignIn code={device.userCode} url={device.verificationUri} />}
               <TextField
                 label="Personal access token"
                 value={token}

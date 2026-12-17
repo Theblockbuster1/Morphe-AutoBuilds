@@ -1,4 +1,5 @@
 import { parseArchConfig, parsePatchConfig, RELEASE_WORKFLOWS } from './config'
+import { deviceSignInUrl } from './device'
 import { sealSecret } from './seal'
 import { request, requestJson, requestOk } from './http'
 import { UPSTREAM_REPO } from './model'
@@ -69,21 +70,46 @@ export async function fetchProfile(token: string): Promise<Profile> {
   return { login: user.login, name: user.name ?? null, avatarUrl: user.avatar_url ?? '' }
 }
 
+const FORM_HEADERS = {
+  Accept: 'application/json',
+  'Content-Type': 'application/x-www-form-urlencoded',
+  'User-Agent': 'Morphe-AutoBuilds',
+}
+
+function formBody(fields: Record<string, string>): string {
+  return new URLSearchParams(fields).toString()
+}
+
 export async function startDeviceFlow(clientId: string): Promise<DeviceStart> {
-  const body = await requestJson<{
-    device_code: string
-    user_code: string
-    verification_uri: string
+  let body: {
+    device_code?: string
+    user_code?: string
+    verification_uri?: string
+    verification_uri_complete?: string
     interval?: number
-  }>('https://github.com/login/device/code', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: clientId, scope: SCOPE }),
-  })
+    error?: string
+    error_description?: string
+  }
+  try {
+    body = await requestJson('https://github.com/login/device/code', {
+      method: 'POST',
+      headers: FORM_HEADERS,
+      body: formBody({ client_id: clientId, scope: SCOPE }),
+    })
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : ''
+    if (message.includes('Not Found')) {
+      throw new Error('GitHub did not start sign-in. Check the OAuth client id, and that the app allows device flow.')
+    }
+    throw cause
+  }
+  if (!body.device_code || !body.user_code || !body.verification_uri) {
+    throw new Error(body.error_description || body.error || 'GitHub did not start sign-in')
+  }
   return {
     deviceCode: body.device_code,
     userCode: body.user_code,
-    verificationUri: body.verification_uri,
+    verificationUri: deviceSignInUrl(body.verification_uri, body.user_code, body.verification_uri_complete),
     interval: body.interval ?? 5,
   }
 }
@@ -94,8 +120,8 @@ export async function pollDeviceFlow(clientId: string, start: DeviceStart, signa
     await sleep(interval * 1000, signal)
     const response = await request('https://github.com/login/oauth/access_token', {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      headers: FORM_HEADERS,
+      body: formBody({
         client_id: clientId,
         device_code: start.deviceCode,
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
@@ -117,8 +143,8 @@ export async function pollDeviceFlow(clientId: string, start: DeviceStart, signa
 export async function refreshGithubGrant(clientId: string, refreshToken: string, now = Date.now()): Promise<GithubGrant> {
   const response = await request('https://github.com/login/oauth/access_token', {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(refreshRequestBody(clientId, refreshToken)),
+    headers: FORM_HEADERS,
+    body: formBody(refreshRequestBody(clientId, refreshToken)),
   })
   const body = parseOauthBody(response.text)
   if (body.error === 'bad_refresh_token') throw new GithubReauthError()

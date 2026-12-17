@@ -3,6 +3,7 @@ import { githubClientId, type DeviceStart } from '@/build/github'
 import { UPSTREAM_REPO } from '@/build/model'
 import { useSession } from '@/build/session'
 import { GitlabSection } from '@/screens/GitlabSection'
+import { DeviceSignIn } from '@/screens/DeviceSignIn'
 import { Button, Card, ListItem, TextField } from '@/ui/primitives'
 import { SectionHeader } from '@/ui/layout'
 import { useSnackbar } from '@/ui/primitives'
@@ -12,6 +13,8 @@ export function AccountSection() {
   const { show } = useSnackbar()
   const [token, setToken] = useState('')
   const [device, setDevice] = useState<DeviceStart | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const githubBusy = session.busy === 'Starting GitHub sign-in' || session.busy === 'Waiting for GitHub'
 
   return (
     <>
@@ -55,9 +58,10 @@ export function AccountSection() {
               <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Built in for this app. Replace it only to use your own OAuth app." />
               <Button
                 icon="open-in-new"
-                disabled={Boolean(session.busy)}
+                loading={githubBusy}
                 onClick={() => {
                   const clientId = githubClientId(session.clientId)
+                  setFailure(null)
                   void session.beginDeviceFlow(clientId).then(
                     (start) => {
                       setDevice(start)
@@ -67,20 +71,24 @@ export function AccountSection() {
                           setDevice(null)
                           show({ message: 'Signed in.' })
                         },
-                        () => undefined,
+                        (error: unknown) => {
+                          const message = error instanceof Error ? error.message : 'GitHub sign-in failed.'
+                          if (message !== 'Sign-in cancelled') setFailure(message)
+                        },
                       )
                     },
-                    (error: unknown) => show({ message: error instanceof Error ? error.message : 'Could not start device sign-in.' }),
+                    (error: unknown) => {
+                      const message = error instanceof Error ? error.message : 'Could not start GitHub sign-in.'
+                      setFailure(message)
+                      show({ message })
+                    },
                   )
                 }}
               >
                 Sign in with GitHub
               </Button>
-              {device && (
-                <p className="md-body-medium text-on-surface">
-                  Enter <strong>{device.userCode}</strong> at {device.verificationUri}
-                </p>
-              )}
+              {failure && <p className="md-body-medium text-error">{failure}</p>}
+              {device && <DeviceSignIn code={device.userCode} url={device.verificationUri} />}
               <TextField label="Personal access token" value={token} onChange={(event) => setToken(event.target.value)} type="password" helper="Needs repo, workflow, and read:user." />
               <Button
                 variant="outlined"

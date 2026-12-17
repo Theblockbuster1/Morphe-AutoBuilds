@@ -381,7 +381,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const beginDeviceFlow = useCallback(async (id: string) => {
     setError(null)
-    return startDeviceFlow(id.trim())
+    setBusy('Starting GitHub sign-in')
+    try {
+      return await startDeviceFlow(id.trim())
+    } catch (cause) {
+      setBusy(null)
+      throw cause
+    }
   }, [])
 
   const finishDeviceFlow = useCallback(
@@ -545,7 +551,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const beginGitlabDeviceFlow = useCallback(async (id: string) => {
     const trimmed = resolveGitlabClientId(id)
     setGitlabClientId(trimmed)
-    return startGitlabDeviceFlow(trimmed)
+    setError(null)
+    setBusy('Starting GitLab sign-in')
+    try {
+      return await startGitlabDeviceFlow(trimmed)
+    } catch (cause) {
+      setBusy(null)
+      throw cause
+    }
   }, [setGitlabClientId])
 
   const finishGitlabDeviceFlow = useCallback(
