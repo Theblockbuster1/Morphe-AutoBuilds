@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { DeviceStart } from '@/build/github'
+import { githubClientId, type DeviceStart } from '@/build/github'
 import { UPSTREAM_REPO } from '@/build/model'
 import { useSession } from '@/build/session'
 import { GitlabSection } from '@/screens/GitlabSection'
@@ -52,16 +52,17 @@ export function AccountSection() {
               Sign in to commit the build configuration and start GitHub Actions.
             </p>
             <div className="mt-3 flex flex-col gap-3">
-              <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Public device-flow client. No secret is stored. Sign-in refreshes on this device." />
+              <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Built in for this app. Replace it only to use your own OAuth app." />
               <Button
                 icon="open-in-new"
-                disabled={!session.clientId.trim() || Boolean(session.busy)}
+                disabled={Boolean(session.busy)}
                 onClick={() => {
-                  void session.beginDeviceFlow(session.clientId).then(
+                  const clientId = githubClientId(session.clientId)
+                  void session.beginDeviceFlow(clientId).then(
                     (start) => {
                       setDevice(start)
                       const controller = new AbortController()
-                      void session.finishDeviceFlow(session.clientId, start, controller.signal).then(
+                      void session.finishDeviceFlow(clientId, start, controller.signal).then(
                         () => {
                           setDevice(null)
                           show({ message: 'Signed in.' })

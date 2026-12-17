@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   ACCESS_REFRESH_SKEW_MS,
+  BUILTIN_GITHUB_CLIENT_ID,
+  githubClientId,
   grantFromAccessToken,
   grantFromOauthBody,
   grantNeedsRefresh,
@@ -13,6 +15,12 @@ import {
 const NOW = 1_700_000_000_000
 
 describe('GitHub token grants', () => {
+  it('uses the built-in client id unless one is pasted', () => {
+    expect(githubClientId(null)).toBe(BUILTIN_GITHUB_CLIENT_ID)
+    expect(githubClientId('  ')).toBe(BUILTIN_GITHUB_CLIENT_ID)
+    expect(githubClientId('Ov23liCustom')).toBe('Ov23liCustom')
+  })
+
   it('keeps a personal access token until the user replaces it', () => {
     const grant = grantFromAccessToken('ghp_static')
     expect(grant.refreshToken).toBeNull()

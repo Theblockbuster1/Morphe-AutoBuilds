@@ -14,6 +14,7 @@ import {
   fetchProfile,
   forkUpstream,
   GithubReauthError,
+  githubClientId,
   grantFromAccessToken,
   grantNeedsRefresh,
   listRepos,
@@ -90,9 +91,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState<DraftEntry[]>([])
   const [clientId, setClientIdState] = useState(() => {
     try {
-      return localStorage.getItem(CLIENT_KEY) ?? ''
+      return githubClientId(localStorage.getItem(CLIENT_KEY))
     } catch {
-      return ''
+      return githubClientId(null)
     }
   })
   const [busy, setBusy] = useState<string | null>(null)
@@ -171,8 +172,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const now = Date.now()
       if (!grantNeedsRefresh(grant, now)) return grant.accessToken
       if (refreshTokenExpired(grant, now) || !grant.refreshToken) throw new GithubReauthError()
-      const id = (grant.clientId || clientIdRef.current).trim()
-      if (!id) throw new GithubReauthError('Add the OAuth client id in Settings, then sign in again.')
+      const id = grant.clientId || githubClientId(clientIdRef.current)
       try {
         const next = await refreshGithubGrant(id, grant.refreshToken, now)
         grantRef.current = next

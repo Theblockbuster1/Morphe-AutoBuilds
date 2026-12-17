@@ -54,6 +54,14 @@ export class GithubReauthError extends Error {
 
 const SCOPE = 'repo workflow read:user offline_access'
 
+/** Public device-flow client for this app. The client secret is not used and is not stored. */
+export const BUILTIN_GITHUB_CLIENT_ID = 'Ov23li5cA3n1RCaqY0VF'
+
+export function githubClientId(override: string | null | undefined): string {
+  const trimmed = override?.trim()
+  return trimmed || BUILTIN_GITHUB_CLIENT_ID
+}
+
 export async function fetchProfile(token: string): Promise<Profile> {
   const user = await requestJson<{ login: string; name?: string | null; avatar_url?: string }>('https://api.github.com/user', {
     headers: ghHeaders(token),
