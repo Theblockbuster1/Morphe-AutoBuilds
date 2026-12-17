@@ -58,12 +58,30 @@ function nativeBody(body: RequestInit['body'], headers: Record<string, string>):
 
 function messageFor(status: number, text: string): string {
   try {
-    const body = JSON.parse(text) as { message?: string; error_description?: string; error?: string }
-    const detail = body.message || body.error_description || body.error
+    const body = JSON.parse(text) as { message?: unknown; error_description?: unknown; error?: unknown }
+    const detail = detailText(body.message) || detailText(body.error_description) || detailText(body.error)
     if (detail) return `${status} ${detail}`
   } catch {
     // Response was not JSON.
   }
   const trimmed = text.replace(/\s+/g, ' ').trim()
   return trimmed ? `${status} ${trimmed.slice(0, 180)}` : `Request failed (${status})`
+}
+
+function detailText(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  if (Array.isArray(value)) {
+    const parts = value.map(detailText).filter((item): item is string => Boolean(item))
+    return parts.length ? parts.join(', ') : null
+  }
+  if (value && typeof value === 'object') {
+    const parts = Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => {
+        const text = detailText(item)
+        return text ? `${key}: ${text}` : null
+      })
+      .filter((item): item is string => Boolean(item))
+    return parts.length ? parts.join('; ') : null
+  }
+  return null
 }

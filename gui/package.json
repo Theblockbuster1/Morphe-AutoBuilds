@@ -1,7 +1,7 @@
 {
   "name": "morphe-autobuilds-gui",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Configure Morphe AutoBuilds from the apps and patches on your device.",
   "scripts": {
@@ -23,9 +23,11 @@
     "@capacitor/app": "^7.0.0",
     "@capacitor/core": "^7.0.0",
     "@material/material-color-utilities": "^0.3.0",
+    "blakejs": "^1.2.1",
     "idb": "^8.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0",

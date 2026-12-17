@@ -16,6 +16,7 @@ import {
   listRepos,
   pollDeviceFlow,
   readRepo,
+  setActionsSecret,
   setWorkflowEnabled,
   startDeviceFlow,
   type DeviceStart,
@@ -23,7 +24,8 @@ import {
   type RepoChoice,
 } from './github'
 import type { DraftEntry, FileChange, RemoteSnapshot } from './model'
-import { draftFromSnapshot, planCommit } from './config'
+import { draftFromSnapshot, gitlabProjectChanges, planCommit } from './config'
+import { createReleaseProject, listOwnedProjects, type GitlabProject } from './gitlab'
 import { Secrets } from './secrets'
 
 const REPO_KEY = 'morphe.github.repo'
@@ -59,6 +61,9 @@ interface SessionValue {
   enableWorkflow: (id: number, enabled: boolean) => Promise<void>
   gitlabToken: () => Promise<string | null>
   setGitlabToken: (value: string) => Promise<void>
+  listGitlabProjects: () => Promise<GitlabProject[]>
+  createGitlabReleaseProject: (name: string) => Promise<string>
+  configureGitlabRelease: (project: { id: string; path: string }) => Promise<string>
 }
 
 const SessionContext = createContext<SessionValue | null>(null)
@@ -360,6 +365,75 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     else await Secrets.deleteSecret({ key: 'gitlab' })
   }, [])
 
+  const applyGitlabProject = useCallback(
+    async (project: { id: string; path: string }, importing: boolean) => {
+      if (!token || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
+      const gitlab = await gitlabToken()
+      if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+      const changes = gitlabProjectChanges(snapshot.workflowFiles, project)
+      if (changes.length > 0) {
+        setBusy('Writing the release project')
+        await commitFiles(token, repo, snapshot.branch, `Publish releases to ${project.path}`, changes)
+      }
+      setBusy('Saving the GitLab token to GitHub')
+      await setActionsSecret(token, repo, 'GITLAB_TOKEN', gitlab)
+      await loadRepo(token, repo)
+      return importing
+        ? `Release project ${project.path} is saved. GitLab is still importing the repository.`
+        : `Releases will publish to ${project.path}.`
+    },
+    [gitlabToken, loadRepo, repo, snapshot, token],
+  )
+
+  const listGitlabProjects = useCallback(async () => {
+    const gitlab = await gitlabToken()
+    if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+    return listOwnedProjects(gitlab)
+  }, [gitlabToken])
+
+  const createGitlabReleaseProject = useCallback(
+    async (name: string) => {
+      if (!token || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
+      const gitlab = await gitlabToken()
+      if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+      setError(null)
+      setBusy('Creating the GitLab project')
+      try {
+        const created = await createReleaseProject(gitlab, name, {
+          fullName: repo,
+          isPrivate: snapshot.isPrivate,
+          githubToken: token,
+        })
+        return await applyGitlabProject(
+          { id: String(created.id), path: created.pathWithNamespace },
+          created.importing,
+        )
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not create the GitLab project')
+        throw cause
+      } finally {
+        setBusy(null)
+      }
+    },
+    [applyGitlabProject, repo, snapshot, token],
+  )
+
+  const configureGitlabRelease = useCallback(
+    async (project: { id: string; path: string }) => {
+      setError(null)
+      setBusy('Saving the release project')
+      try {
+        return await applyGitlabProject(project, false)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not save the release project')
+        throw cause
+      } finally {
+        setBusy(null)
+      }
+    },
+    [applyGitlabProject],
+  )
+
   const value = useMemo<SessionValue>(
     () => ({
       ready,
@@ -388,6 +462,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       enableWorkflow,
       gitlabToken,
       setGitlabToken,
+      listGitlabProjects,
+      createGitlabReleaseProject,
+      configureGitlabRelease,
     }),
     [
       ready,
@@ -416,6 +493,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       enableWorkflow,
       gitlabToken,
       setGitlabToken,
+      listGitlabProjects,
+      createGitlabReleaseProject,
+      configureGitlabRelease,
     ],
   )
 

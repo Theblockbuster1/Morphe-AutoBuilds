@@ -312,6 +312,28 @@ export function preferAppFile<T extends { mirror: string; appName: string }>(fil
   return [...files].sort((a, b) => rank(order, a.mirror) - rank(order, b.mirror) || a.appName.localeCompare(b.appName))[0]
 }
 
+export const RELEASE_WORKFLOWS = [
+  '.github/workflows/patch.yml',
+  '.github/workflows/manual-patch.yml',
+  '.github/workflows/rebuild-gitlab-links.yml',
+]
+
+export function rewriteGitlabProject(text: string, project: { id: string; path: string }): string {
+  const line = `GITLAB_PROJECT_ID: "${project.id}" # ${project.path}`
+  return text.replace(/GITLAB_PROJECT_ID:\s*"[0-9]+"[^\n]*/g, line)
+}
+
+export function gitlabProjectChanges(files: Record<string, string>, project: { id: string; path: string }): FileChange[] {
+  const changes: FileChange[] = []
+  for (const path of RELEASE_WORKFLOWS) {
+    const text = files[path]
+    if (text == null) continue
+    const next = rewriteGitlabProject(text, project)
+    if (next !== text) changes.push({ path, content: next })
+  }
+  return changes
+}
+
 export function parseGitlabProject(workflow: string): { id: string; path: string | null } | null {
   const match = workflow.match(/GITLAB_PROJECT_ID:\s*"(\d+)"(?:[^\n#]*#\s*([A-Za-z0-9_./-]+))?/)
   if (!match) return null

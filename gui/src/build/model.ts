@@ -153,6 +153,8 @@ export interface RemoteSnapshot {
   patchText: Record<string, string>
   appFiles: AppFileRef[]
   workflowYml: string
+  /** Workflow files that name the GitLab release project. */
+  workflowFiles: Record<string, string>
   workflows: WorkflowInfo[]
   runs: RunInfo[]
 }
@@ -180,7 +182,7 @@ export const ARCHES: Arch[] = ['arm64-v8a', 'armeabi-v7a', 'universal']
 
 export const MIRRORS: Mirror[] = ['apkmirror', 'apkpure', 'uptodown', 'aptoide']
 
-export const UPSTREAM_REPO = 'Theblockbuster1/Morphe-AutoBuilds'
+export const UPSTREAM_REPO = 'RookieEnough/Morphe-AutoBuilds'
 
 export const OFFICIAL_INDEX_URL =
   'https://raw.githubusercontent.com/MorpheApp/morphe-patches/main/patches-list.json'
