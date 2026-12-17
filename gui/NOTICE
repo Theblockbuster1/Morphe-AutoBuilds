@@ -1,0 +1,11 @@
+Morphe AutoBuilds GUI
+
+This directory is based on PatchIt by d3ffen.
+https://github.com/d3ffen/patchit
+Pinned commit: 6fdf6b6ff2b8e544b8600318c381fe177400717e
+Licence: GNU General Public License v3.0
+
+Modified on 17 December 2026 for the Morphe AutoBuilds repository.
+The modification replaces PatchIt's hand-off to Morphe Manager with editing
+this repository's auto-build files, and removes PatchIt's in-app updater.
+Copyright notices in the imported files are retained.

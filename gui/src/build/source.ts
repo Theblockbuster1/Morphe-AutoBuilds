@@ -1,0 +1,39 @@
+import type { BundleEntry } from '@/registry/schema'
+import { findSourceName, slugify, uniqueSlug } from './config'
+import type { DraftEntry, Host, RemoteSnapshot } from './model'
+
+export function cleanRepo(repo: string): string {
+  return repo
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '')
+}
+
+export function hostFor(repo: string): Host {
+  const lower = repo.toLowerCase()
+  if (lower.includes('codeberg')) return 'codeberg'
+  if (lower.includes('gitlab')) return 'gitlab'
+  return 'github'
+}
+
+export function sourceIdentity(
+  bundle: BundleEntry,
+  snapshot: RemoteSnapshot | null,
+  draft: DraftEntry[],
+  packageName: string,
+): { sourceName: string; sourceRepo: string | null; sourceHost: Host; cli: 'morphe' | 'revanced' } {
+  const sourceRepo = bundle.repo ? cleanRepo(bundle.repo) : null
+  const sourceHost = bundle.repo ? hostFor(bundle.repo) : 'github'
+  const cli = sourceRepo && /revanced/i.test(sourceRepo) ? 'revanced' : 'morphe'
+  if (sourceRepo && snapshot) {
+    const known = findSourceName(snapshot, sourceRepo)
+    if (known) return { sourceName: known, sourceRepo, sourceHost, cli }
+  }
+  const used = new Set<string>([...Object.keys(snapshot?.sources ?? {}), ...draft.map((entry) => entry.sourceName)])
+  for (const entry of draft) {
+    if (entry.packageName === packageName) used.delete(entry.sourceName)
+  }
+  const base = bundle.sourceId === 'official' ? 'morphe' : slugify(sourceRepo?.split('/').pop() || bundle.name)
+  return { sourceName: uniqueSlug(base, used), sourceRepo, sourceHost, cli }
+}

@@ -1,0 +1,353 @@
+import type {
+  Arch,
+  ArchEntry,
+  DownloadDraft,
+  DraftEntry,
+  FileChange,
+  Host,
+  PatchListEntry,
+  PatchOverride,
+  RemoteSnapshot,
+} from './model'
+
+const ARCHES = new Set<Arch>(['arm64-v8a', 'armeabi-v7a', 'universal'])
+
+export function parsePatchFile(text: string): PatchOverride[] {
+  const overrides: PatchOverride[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const sign = line[0]
+    if (sign !== '+' && sign !== '-') continue
+    let rest = line.slice(1).trim()
+    const options: Record<string, string> = {}
+    if (rest.includes('{') && rest.endsWith('}')) {
+      const start = rest.indexOf('{')
+      const body = rest.slice(start + 1, -1)
+      rest = rest.slice(0, start).trim()
+      for (const part of body.split(',')) {
+        const eq = part.indexOf('=')
+        if (eq <= 0) continue
+        const key = part.slice(0, eq).trim()
+        const value = part.slice(eq + 1).trim()
+        if (key) options[key] = value
+      }
+    }
+    if (!rest) continue
+    overrides.push({ name: rest, included: sign === '+', options })
+  }
+  return overrides
+}
+
+/** Lines the builder turns into `-d` and `-e`/`-O` flags. Null keeps patch defaults. */
+export function renderPatchFile(overrides: PatchOverride[]): string | null {
+  const lines: string[] = []
+  for (const override of overrides) {
+    if (!override.included) {
+      lines.push(`- ${override.name}`)
+      continue
+    }
+    const options = Object.entries(override.options).filter(([key, value]) => key.trim() && value !== '')
+    if (options.length === 0) lines.push(`+ ${override.name}`)
+    else lines.push(`+ ${override.name} {${options.map(([key, value]) => `${key}=${value}`).join(', ')}}`)
+  }
+  if (lines.length === 0) return null
+  return `${lines.join('\n')}\n`
+}
+
+export function overrideSummary(overrides: PatchOverride[]): string {
+  if (overrides.length === 0) return 'Patch defaults'
+  const included = overrides.filter((item) => item.included).length
+  const excluded = overrides.filter((item) => !item.included).length
+  const parts: string[] = []
+  if (included) parts.push(`${included} forced on`)
+  if (excluded) parts.push(`${excluded} excluded`)
+  return parts.join(', ')
+}
+
+export function parsePatchConfig(text: string): PatchListEntry[] {
+  const data = JSON.parse(text) as { patch_list?: unknown[] } | unknown[]
+  const list = Array.isArray(data) ? data : (data.patch_list ?? [])
+  return list.filter(isRecord).map((entry) => {
+    const extra = { ...entry }
+    const appName = String(extra.app_name ?? '')
+    const source = String(extra.source ?? '')
+    const buildName = extra.build_name == null ? undefined : String(extra.build_name)
+    delete extra.app_name
+    delete extra.source
+    delete extra.build_name
+    return { app_name: appName, source, build_name: buildName, extra }
+  })
+}
+
+export function renderPatchConfig(entries: PatchListEntry[]): string {
+  return `${JSON.stringify(
+    {
+      patch_list: entries.map((entry) => {
+        const row: Record<string, unknown> = { ...entry.extra, app_name: entry.app_name, source: entry.source }
+        if (entry.build_name) row.build_name = entry.build_name
+        return row
+      }),
+    },
+    null,
+    2,
+  )}\n`
+}
+
+export function parseArchConfig(text: string): ArchEntry[] {
+  const data = JSON.parse(text) as unknown
+  if (!Array.isArray(data)) return []
+  return data.filter(isRecord).map((entry) => {
+    const extra = { ...entry }
+    const appName = String(extra.app_name ?? '')
+    const source = String(extra.source ?? '')
+    const arches = Array.isArray(extra.arches) ? extra.arches.filter(isArch) : []
+    delete extra.app_name
+    delete extra.source
+    delete extra.arches
+    return { app_name: appName, source, arches, extra }
+  })
+}
+
+export function renderArchConfig(entries: ArchEntry[]): string {
+  return `${JSON.stringify(
+    entries.map((entry) => ({
+      ...entry.extra,
+      app_name: entry.app_name,
+      source: entry.source,
+      arches: entry.arches,
+    })),
+    null,
+    2,
+  )}\n`
+}
+
+export function renderSource(entry: DraftEntry): string {
+  const cli =
+    entry.cli === 'revanced'
+      ? { user: 'revanced', repo: 'revanced-cli', tag: 'latest' }
+      : { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' }
+  if (entry.sourceHost === 'gitlab') {
+    return pretty(
+      [{ name: entry.sourceName }, cli, { provider: 'gitlab', project: entry.sourceRepo ?? '', tag: 'latest' }],
+      4,
+    )
+  }
+  const [user = '', repo = ''] = (entry.sourceRepo ?? '').split('/')
+  const patch: Record<string, string> = { user, repo, tag: 'latest' }
+  if (entry.sourceHost === 'codeberg') patch.provider = 'codeberg'
+  return pretty([{ name: entry.sourceName }, cli, patch], 4)
+}
+
+export function renderDownload(download: DownloadDraft): string {
+  if (download.mirror === 'apkmirror') {
+    return pretty(
+      {
+        org: download.org,
+        name: download.name,
+        type: download.type || 'APK',
+        arch: download.arch || 'universal',
+        dpi: download.dpi || 'nodpi',
+        package: download.packageName,
+        version: download.version,
+      },
+      4,
+    )
+  }
+  return pretty({ name: download.name, package: download.packageName, version: download.version }, 4)
+}
+
+export function repoFromSource(doc: unknown): { repo: string; host: Host; cli: 'morphe' | 'revanced' } | null {
+  if (!Array.isArray(doc)) return null
+  let cli: 'morphe' | 'revanced' = 'morphe'
+  let found: { repo: string; host: Host } | null = null
+  for (const entry of doc) {
+    if (!isRecord(entry)) continue
+    const repoName = String(entry.repo ?? '')
+    const user = String(entry.user ?? '')
+    const provider = String(entry.provider ?? 'github').toLowerCase()
+    if (repoName.toLowerCase().includes('revanced-cli')) cli = 'revanced'
+    if (repoName.toLowerCase().includes('morphe-cli')) cli = 'morphe'
+    if (provider === 'gitlab' && entry.project) {
+      found = { repo: String(entry.project), host: 'gitlab' }
+      continue
+    }
+    if (!user || !repoName) continue
+    if (repoName.toLowerCase().includes('cli')) continue
+    const host: Host = provider === 'codeberg' ? 'codeberg' : 'github'
+    found = { repo: `${user}/${repoName}`, host }
+  }
+  if (!found) return null
+  return { ...found, cli }
+}
+
+export function findSourceName(snapshot: RemoteSnapshot, repo: string): string | null {
+  const want = repo.toLowerCase()
+  for (const [name, doc] of Object.entries(snapshot.sources)) {
+    const parsed = repoFromSource(doc)
+    if (parsed && parsed.repo.toLowerCase() === want) return name
+  }
+  return null
+}
+
+export function slugify(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+  return slug || 'app'
+}
+
+export function uniqueSlug(base: string, used: Set<string>): string {
+  const root = slugify(base)
+  if (!used.has(root)) return root
+  let index = 2
+  while (used.has(`${root}-${index}`)) index += 1
+  return `${root}-${index}`
+}
+
+export function resolveAppName(
+  snapshot: RemoteSnapshot | null,
+  packageName: string,
+  displayName: string,
+  draft: DraftEntry[],
+): string {
+  const matches = (snapshot?.appFiles ?? []).filter((file) => file.packageName === packageName)
+  const preferred = preferAppFile(matches)
+  if (preferred) return preferred.appName
+  const used = new Set([...(snapshot?.appFiles ?? []).map((file) => file.appName), ...draft.map((entry) => entry.appName)])
+  return uniqueSlug(displayName || packageName, used)
+}
+
+export function draftFromSnapshot(snapshot: RemoteSnapshot): DraftEntry[] {
+  return snapshot.patchList
+    .filter((entry) => entry.app_name && entry.source)
+    .map((entry) => {
+      const matches = snapshot.appFiles.filter((file) => file.appName === entry.app_name)
+      const file = preferAppFile(matches)
+      const source = repoFromSource(snapshot.sources[entry.source])
+      const arches =
+        snapshot.archList.find((item) => item.app_name === entry.app_name && item.source === entry.source)?.arches ??
+        ['arm64-v8a']
+      const patchText = snapshot.patchText[`patches/${entry.app_name}-${entry.source}.txt`] ?? ''
+      return {
+        packageName: file?.packageName ?? '',
+        appName: entry.app_name,
+        displayName: entry.app_name,
+        sourceName: entry.source,
+        sourceRepo: source?.repo ?? null,
+        sourceHost: source?.host ?? 'github',
+        cli: source?.cli ?? 'morphe',
+        arches: arches.length ? arches : ['arm64-v8a'],
+        buildName: entry.build_name,
+        overrides: patchText ? parsePatchFile(patchText) : [],
+        newDownload: null,
+      }
+    })
+}
+
+export function planCommit(snapshot: RemoteSnapshot, draft: DraftEntry[]): FileChange[] {
+  const changes: FileChange[] = []
+  const patchList = renderPatchConfig(
+    draft.map((entry) => ({
+      app_name: entry.appName,
+      source: entry.sourceName,
+      build_name: entry.buildName,
+      extra: snapshot.patchList.find((item) => item.app_name === entry.appName && item.source === entry.sourceName)?.extra ?? {},
+    })),
+  )
+  if (!sameJson(patchList, renderPatchConfig(snapshot.patchList))) {
+    changes.push({ path: 'patch-config.json', content: patchList })
+  }
+
+  const archList = renderArchConfig(
+    draft.map((entry) => ({
+      app_name: entry.appName,
+      source: entry.sourceName,
+      arches: entry.arches.length ? entry.arches : ['arm64-v8a'],
+      extra:
+        snapshot.archList.find((item) => item.app_name === entry.appName && item.source === entry.sourceName)?.extra ?? {},
+    })),
+  )
+  if (!sameJson(archList, renderArchConfig(snapshot.archList))) {
+    changes.push({ path: 'arch-config.json', content: archList })
+  }
+
+  const keepPatches = new Set<string>()
+  for (const entry of draft) {
+    const path = `patches/${entry.appName}-${entry.sourceName}.txt`
+    keepPatches.add(path)
+    const content = renderPatchFile(entry.overrides)
+    const previous = snapshot.patchText[path]
+    if (content == null) {
+      if (previous != null) changes.push({ path, content: null })
+      continue
+    }
+    if ((previous ?? '').trim() !== content.trim()) changes.push({ path, content })
+
+    if (!snapshot.sources[entry.sourceName] && entry.sourceRepo) {
+      const sourcePath = `sources/${entry.sourceName}.json`
+      if (!changes.some((change) => change.path === sourcePath)) {
+        changes.push({ path: sourcePath, content: renderSource(entry) })
+      }
+    }
+
+    if (entry.newDownload && !snapshot.appFiles.some((file) => file.packageName === entry.packageName)) {
+      const downloadPath = `apps/${entry.newDownload.mirror}/${entry.appName}.json`
+      if (!changes.some((change) => change.path === downloadPath)) {
+        changes.push({ path: downloadPath, content: renderDownload(entry.newDownload) })
+      }
+    }
+  }
+
+  for (const path of Object.keys(snapshot.patchText)) {
+    if (!keepPatches.has(path)) changes.push({ path, content: null })
+  }
+  return changes
+}
+
+export function preferAppFile<T extends { mirror: string; appName: string }>(files: T[]): T | null {
+  if (files.length === 0) return null
+  const order = ['apkmirror', 'apkpure', 'uptodown', 'aptoide']
+  return [...files].sort((a, b) => rank(order, a.mirror) - rank(order, b.mirror) || a.appName.localeCompare(b.appName))[0]
+}
+
+export function parseGitlabProject(workflow: string): { id: string; path: string | null } | null {
+  const match = workflow.match(/GITLAB_PROJECT_ID:\s*"(\d+)"(?:[^\n#]*#\s*([A-Za-z0-9_./-]+))?/)
+  if (!match) return null
+  const path = match[2]?.includes('/') ? match[2] : null
+  return { id: match[1], path }
+}
+
+function pretty(value: unknown, spaces: number): string {
+  return `${JSON.stringify(value, null, spaces)}\n`
+}
+
+function sameJson(next: string, previous: string): boolean {
+  try {
+    return JSON.stringify(sortKeys(JSON.parse(next))) === JSON.stringify(sortKeys(JSON.parse(previous)))
+  } catch {
+    return next.trim() === previous.trim()
+  }
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys)
+  if (!isRecord(value)) return value
+  const sorted: Record<string, unknown> = {}
+  for (const key of Object.keys(value).sort()) sorted[key] = sortKeys(value[key])
+  return sorted
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isArch(value: unknown): value is Arch {
+  return typeof value === 'string' && ARCHES.has(value as Arch)
+}
+
+function rank(order: string[], value: string): number {
+  const index = order.indexOf(value)
+  return index === -1 ? order.length : index
+}
