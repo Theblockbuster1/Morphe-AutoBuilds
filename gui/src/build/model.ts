@@ -182,8 +182,6 @@ export const MIRRORS: Mirror[] = ['apkmirror', 'apkpure', 'uptodown', 'aptoide']
 
 export const UPSTREAM_REPO = 'Theblockbuster1/Morphe-AutoBuilds'
 
-export const DEFAULT_GITLAB = { id: '89923420', path: 'bblok/morphe-apps' }
-
 export const OFFICIAL_INDEX_URL =
   'https://raw.githubusercontent.com/MorpheApp/morphe-patches/main/patches-list.json'
 

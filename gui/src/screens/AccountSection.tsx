@@ -32,7 +32,6 @@ export function AccountSection() {
             <p className="md-body-small text-on-surface-variant">@{session.profile.login}</p>
             <p className="md-body-medium mt-2 text-on-surface">
               {session.repo ? `Writing to ${session.repo}` : 'Choose a repository.'}
-              {session.demo ? ' Preview mode is on until a repository is selected.' : ''}
             </p>
             <div className="mt-3 flex flex-col gap-1">
               {session.repos
@@ -58,7 +57,7 @@ export function AccountSection() {
         ) : (
           <>
             <p className="md-body-medium text-on-surface-variant">
-              Sign in to commit the build configuration and start GitHub Actions. Until then the Builds tab uses a local preview.
+              Sign in to commit the build configuration and start GitHub Actions.
             </p>
             <div className="mt-3 flex flex-col gap-3">
               <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Public device-flow client. No secret is stored." />

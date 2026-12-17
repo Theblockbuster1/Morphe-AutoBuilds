@@ -1,7 +1,7 @@
 {
   "name": "morphe-autobuilds-gui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Configure Morphe AutoBuilds from the apps and patches on your device.",
   "scripts": {

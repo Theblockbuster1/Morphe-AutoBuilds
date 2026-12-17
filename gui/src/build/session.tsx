@@ -22,7 +22,6 @@ import {
   type Profile,
   type RepoChoice,
 } from './github'
-import { applyDemoCommit, applyDemoDispatch, createDemoState, demoSnapshot, type DemoState } from './demo'
 import type { DraftEntry, FileChange, RemoteSnapshot } from './model'
 import { draftFromSnapshot, planCommit } from './config'
 import { Secrets } from './secrets'
@@ -30,9 +29,11 @@ import { Secrets } from './secrets'
 const REPO_KEY = 'morphe.github.repo'
 const CLIENT_KEY = 'morphe.github.clientId'
 
+const LOCAL_DRAFT_KEY = 'morphe.autobuilds.draft.local'
+const PREVIEW_DRAFT_KEY = 'morphe.autobuilds.draft.preview'
+
 interface SessionValue {
   ready: boolean
-  demo: boolean
   token: string | null
   profile: Profile | null
   repo: string | null
@@ -63,15 +64,13 @@ interface SessionValue {
 const SessionContext = createContext<SessionValue | null>(null)
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const demoRef = useRef<DemoState>(createDemoState())
   const snapshotRef = useRef<RemoteSnapshot | null>(null)
   const [ready, setReady] = useState(false)
-  const [demo, setDemo] = useState(true)
   const [token, setToken] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [repo, setRepo] = useState<string | null>(null)
   const [repos, setRepos] = useState<RepoChoice[]>([])
-  const [snapshot, setSnapshot] = useState<RemoteSnapshot | null>(() => demoSnapshot(demoRef.current))
+  const [snapshot, setSnapshot] = useState<RemoteSnapshot | null>(null)
   const [draft, setDraft] = useState<DraftEntry[]>([])
   const [clientId, setClientIdState] = useState(() => {
     try {
@@ -83,7 +82,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const draftKey = demo || !repo ? 'morphe.autobuilds.draft.preview' : `morphe.autobuilds.draft.${repo}`
+  const draftKey = repo ? `morphe.autobuilds.draft.${repo}` : LOCAL_DRAFT_KEY
 
   const rememberDraft = useCallback((next: DraftEntry[]) => {
     setDraft(next)
@@ -97,9 +96,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   snapshotRef.current = snapshot
 
   useEffect(() => {
-    const current = snapshotRef.current
-    if (!current) return
-    const key = demo || !repo ? 'morphe.autobuilds.draft.preview' : `morphe.autobuilds.draft.${repo}`
+    try {
+      localStorage.removeItem(PREVIEW_DRAFT_KEY)
+    } catch {
+      // The old preview draft is unused either way.
+    }
+  }, [])
+
+  useEffect(() => {
+    const key = repo ? `morphe.autobuilds.draft.${repo}` : LOCAL_DRAFT_KEY
     try {
       const raw = localStorage.getItem(key)
       if (raw) {
@@ -107,17 +112,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return
       }
     } catch {
-      // Fall through and copy the repository.
+      // Fall through and copy the repository, or start empty.
     }
-    setDraft(draftFromSnapshot(current))
-  }, [demo, repo])
+    const current = snapshotRef.current
+    if (repo && current) setDraft(draftFromSnapshot(current))
+    else if (!repo) setDraft([])
+  }, [repo, snapshot])
 
   const loadRepo = useCallback(async (activeToken: string, fullName: string) => {
     setBusy('Reading repository')
     const next = await readRepo(activeToken, fullName, () => undefined)
     setSnapshot(next)
     setRepo(fullName)
-    setDemo(false)
     try {
       localStorage.setItem(REPO_KEY, fullName)
     } catch {
@@ -146,7 +152,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         null
       if (preferred) await loadRepo(value, preferred)
       else {
-        setDemo(false)
         setSnapshot(null)
         setRepo(null)
       }
@@ -226,9 +231,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setProfile(null)
     setRepo(null)
     setRepos([])
-    setDemo(true)
-    demoRef.current = createDemoState()
-    setSnapshot(demoSnapshot(demoRef.current))
+    setSnapshot(null)
     try {
       localStorage.removeItem(REPO_KEY)
     } catch {
@@ -297,15 +300,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (message: string) => {
       if (!snapshot) throw new Error('No repository is loaded')
       const changes = planCommit(snapshot, draft)
+      if (!token || !repo) throw new Error('Sign in and choose a repository first.')
       if (changes.length === 0) throw new Error('Nothing has changed')
       setError(null)
       setBusy('Pushing configuration')
       try {
-        if (demo || !token || !repo) {
-          applyDemoCommit(demoRef.current, changes)
-          setSnapshot(demoSnapshot(demoRef.current))
-          return
-        }
         await commitFiles(token, repo, snapshot.branch, message, changes)
         await loadRepo(token, repo)
       } catch (cause) {
@@ -315,19 +314,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [demo, draft, loadRepo, repo, snapshot, token],
+    [draft, loadRepo, repo, snapshot, token],
   )
 
   const runWorkflow = useCallback(
     async (workflow: string, inputs: Record<string, string>) => {
+      if (!token || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
       setError(null)
       setBusy('Starting workflow')
       try {
-        if (demo || !token || !repo || !snapshot) {
-          applyDemoDispatch(demoRef.current, workflow, inputs)
-          setSnapshot(demoSnapshot(demoRef.current))
-          return
-        }
         await dispatchWorkflow(token, repo, workflow, snapshot.branch, inputs)
         await loadRepo(token, repo)
       } catch (cause) {
@@ -337,20 +332,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [demo, loadRepo, repo, snapshot, token],
+    [loadRepo, repo, snapshot, token],
   )
 
   const enableWorkflow = useCallback(
     async (id: number, enabled: boolean) => {
-      if (!snapshot) return
+      if (!snapshot || !token || !repo) throw new Error('Sign in and choose a repository first.')
       setError(null)
-      if (demo || !token || !repo) {
-        demoRef.current.workflows = demoRef.current.workflows.map((workflow) =>
-          workflow.id === id ? { ...workflow, state: enabled ? 'active' : 'disabled_manually' } : workflow,
-        )
-        setSnapshot(demoSnapshot(demoRef.current))
-        return
-      }
       setBusy(enabled ? 'Enabling workflow' : 'Disabling workflow')
       try {
         await setWorkflowEnabled(token, repo, id, enabled)
@@ -362,7 +350,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [demo, loadRepo, repo, snapshot, token],
+    [loadRepo, repo, snapshot, token],
   )
 
   const gitlabToken = useCallback(async () => (await Secrets.getSecret({ key: 'gitlab' })).value, [])
@@ -375,7 +363,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(
     () => ({
       ready,
-      demo,
       token,
       profile,
       repo,
@@ -404,7 +391,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready,
-      demo,
       token,
       profile,
       repo,
