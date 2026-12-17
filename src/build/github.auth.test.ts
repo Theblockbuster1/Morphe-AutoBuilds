@@ -10,6 +10,8 @@ import {
   refreshRequestBody,
   refreshTokenExpired,
   serializeGrant,
+  visibleRepos,
+  type RepoChoice,
 } from './github'
 
 const NOW = 1_700_000_000_000
@@ -71,5 +73,28 @@ describe('GitHub token grants', () => {
     )
     expect(refreshTokenExpired(grant, grant.refreshExpiresAt! - 1)).toBe(false)
     expect(refreshTokenExpired(grant, grant.refreshExpiresAt!)).toBe(true)
+  })
+})
+
+const repo = (fullName: string): RepoChoice => ({
+  fullName,
+  isPrivate: false,
+  defaultBranch: 'main',
+  description: null,
+})
+
+describe('repository picker', () => {
+  it('keeps every repository and puts Morphe names first', () => {
+    const shown = visibleRepos(
+      [repo('ada/notes'), repo('ada/Morphe-AutoBuilds'), repo('org/morphe-patches')],
+      '',
+    ).map((item) => item.fullName)
+    expect(shown).toEqual(['ada/Morphe-AutoBuilds', 'org/morphe-patches', 'ada/notes'])
+  })
+
+  it('filters by the typed name without dropping other owners', () => {
+    expect(visibleRepos([repo('ada/notes'), repo('ada/Morphe-AutoBuilds')], 'notes').map((item) => item.fullName)).toEqual([
+      'ada/notes',
+    ])
   })
 })

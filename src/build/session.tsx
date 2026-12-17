@@ -107,6 +107,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const snapshotRef = useRef<RemoteSnapshot | null>(null)
   const grantRef = useRef<GithubGrant | null>(null)
   const refreshFlight = useRef<Promise<string> | null>(null)
+  const repoLoad = useRef(0)
   const gitlabGrantRef = useRef<GitlabGrant | null>(null)
   const gitlabRefreshFlight = useRef<Promise<string | null> | null>(null)
   const clientIdRef = useRef('')
@@ -175,14 +176,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [repo, snapshot])
 
   const loadRepo = useCallback(async (activeToken: string, fullName: string) => {
-    setBusy('Reading repository')
-    const next = await readRepo(activeToken, fullName, () => undefined)
-    setSnapshot(next)
+    const generation = ++repoLoad.current
     setRepo(fullName)
     try {
       localStorage.setItem(REPO_KEY, fullName)
     } catch {
       // The selection still applies until the app is closed.
+    }
+    setBusy('Reading repository')
+    try {
+      const next = await readRepo(activeToken, fullName, (done, total) => {
+        if (generation !== repoLoad.current) return
+        if (done === 0 || done === total || done % 20 === 0) {
+          setBusy(total > 0 ? `Reading repository ${done} of ${total}` : 'Reading repository')
+        }
+      })
+      if (generation !== repoLoad.current) return
+      setSnapshot(next)
+    } finally {
+      if (generation === repoLoad.current) setBusy(null)
     }
   }, [])
 
@@ -247,7 +259,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return null
         }
       })()
-      const choices = await listRepos(grant.accessToken)
+      const choices = await listRepos(grant.accessToken, nextProfile.login)
       setRepos(choices)
       const preferred =
         (saved && choices.find((item) => item.fullName === saved)?.fullName) ||
@@ -413,21 +425,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refreshRepos = useCallback(async () => {
     if (!grantRef.current) return
-    setRepos(await listRepos(await ensureAccess()))
-  }, [ensureAccess])
+    setRepos(await listRepos(await ensureAccess(), profile?.login))
+  }, [ensureAccess, profile?.login])
 
   const selectRepo = useCallback(
     async (fullName: string) => {
       if (!grantRef.current) return
       setError(null)
-      setBusy('Reading repository')
       try {
         await loadRepo(await ensureAccess(), fullName)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not read that repository')
         throw cause
-      } finally {
-        setBusy(null)
       }
     },
     [ensureAccess, loadRepo],
@@ -441,7 +450,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const access = await ensureAccess()
       const fullName = await forkUpstream(access, profile.login)
       await loadRepo(access, fullName)
-      setRepos(await listRepos(access))
+      setRepos(await listRepos(access, profile.login))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not fork the repository')
       throw cause
