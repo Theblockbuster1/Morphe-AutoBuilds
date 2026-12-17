@@ -34,11 +34,29 @@ import {
 } from './github'
 import type { DraftEntry, FileChange, RemoteSnapshot } from './model'
 import { draftFromSnapshot, gitlabProjectChanges, planCommit } from './config'
-import { createReleaseProject, listOwnedProjects, type GitlabProject } from './gitlab'
+import {
+  createProjectAccessToken,
+  createReleaseProject,
+  fetchGitlabUser,
+  GitlabReauthError,
+  grantFromAccessToken as gitlabGrantFromToken,
+  grantNeedsRefresh as gitlabNeedsRefresh,
+  listOwnedProjects,
+  parseStoredGrant as parseGitlabGrant,
+  pollGitlabDeviceFlow,
+  refreshGitlabGrant,
+  serializeGrant as serializeGitlabGrant,
+  startGitlabDeviceFlow,
+  type GitlabDeviceStart,
+  type GitlabGrant,
+  type GitlabProject,
+  type GitlabUser,
+} from './gitlab'
 import { Secrets } from './secrets'
 
 const REPO_KEY = 'morphe.github.repo'
 const CLIENT_KEY = 'morphe.github.clientId'
+const GITLAB_CLIENT_KEY = 'morphe.gitlab.clientId'
 
 const LOCAL_DRAFT_KEY = 'morphe.autobuilds.draft.local'
 const PREVIEW_DRAFT_KEY = 'morphe.autobuilds.draft.preview'
@@ -68,6 +86,13 @@ interface SessionValue {
   push: (message: string) => Promise<void>
   runWorkflow: (workflow: string, inputs: Record<string, string>) => Promise<void>
   enableWorkflow: (id: number, enabled: boolean) => Promise<void>
+  gitlabUser: GitlabUser | null
+  gitlabSignedIn: boolean
+  gitlabClientId: string
+  setGitlabClientId: (value: string) => void
+  beginGitlabDeviceFlow: (clientId: string) => Promise<GitlabDeviceStart>
+  finishGitlabDeviceFlow: (clientId: string, start: GitlabDeviceStart, signal: AbortSignal) => Promise<void>
+  signOutGitlab: () => Promise<void>
   gitlabToken: () => Promise<string | null>
   setGitlabToken: (value: string) => Promise<void>
   listGitlabProjects: () => Promise<GitlabProject[]>
@@ -81,6 +106,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const snapshotRef = useRef<RemoteSnapshot | null>(null)
   const grantRef = useRef<GithubGrant | null>(null)
   const refreshFlight = useRef<Promise<string> | null>(null)
+  const gitlabGrantRef = useRef<GitlabGrant | null>(null)
+  const gitlabRefreshFlight = useRef<Promise<string | null> | null>(null)
   const clientIdRef = useRef('')
   const [ready, setReady] = useState(false)
   const [token, setToken] = useState<string | null>(null)
@@ -94,6 +121,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return githubClientId(localStorage.getItem(CLIENT_KEY))
     } catch {
       return githubClientId(null)
+    }
+  })
+  const [gitlabUser, setGitlabUser] = useState<GitlabUser | null>(null)
+  const [gitlabSignedIn, setGitlabSignedIn] = useState(false)
+  const [gitlabClientId, setGitlabClientIdState] = useState(() => {
+    try {
+      return localStorage.getItem(GITLAB_CLIENT_KEY)?.trim() ?? ''
+    } catch {
+      return ''
     }
   })
   const [busy, setBusy] = useState<string | null>(null)
@@ -257,6 +293,75 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const setGitlabClientId = useCallback((value: string) => {
+    setGitlabClientIdState(value)
+    try {
+      localStorage.setItem(GITLAB_CLIENT_KEY, value.trim())
+    } catch {
+      // The field still holds the id for this session.
+    }
+  }, [])
+
+  const persistGitlab = useCallback(async (grant: GitlabGrant) => {
+    gitlabGrantRef.current = grant
+    setGitlabSignedIn(true)
+    await Secrets.setSecret({ key: 'gitlab', value: serializeGitlabGrant(grant) })
+  }, [])
+
+  const clearGitlab = useCallback(async () => {
+    gitlabGrantRef.current = null
+    setGitlabUser(null)
+    setGitlabSignedIn(false)
+    await Secrets.deleteSecret({ key: 'gitlab' })
+  }, [])
+
+  const ensureGitlab = useCallback(async (): Promise<string | null> => {
+    if (gitlabRefreshFlight.current) return gitlabRefreshFlight.current
+    const run = (async () => {
+      const grant = gitlabGrantRef.current
+      if (!grant) return null
+      if (!gitlabNeedsRefresh(grant, Date.now())) return grant.accessToken
+      if (!grant.refreshToken || !grant.clientId) throw new GitlabReauthError()
+      const refreshed = await refreshGitlabGrant(grant.clientId, grant.refreshToken)
+      await persistGitlab(refreshed)
+      return refreshed.accessToken
+    })()
+    gitlabRefreshFlight.current = run
+    try {
+      return await run
+    } catch (error) {
+      if (error instanceof GitlabReauthError) await clearGitlab()
+      throw error
+    } finally {
+      gitlabRefreshFlight.current = null
+    }
+  }, [clearGitlab, persistGitlab])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const stored = await Secrets.getSecret({ key: 'gitlab' })
+        if (!stored.value || cancelled) return
+        gitlabGrantRef.current = parseGitlabGrant(stored.value)
+        setGitlabSignedIn(true)
+        const access = await ensureGitlab()
+        if (!access || cancelled) return
+        setGitlabUser(await fetchGitlabUser(access))
+      } catch (error) {
+        // A network failure keeps the saved sign-in. Only an expired grant signs GitLab out.
+        if (!cancelled && error instanceof GitlabReauthError) {
+          gitlabGrantRef.current = null
+          setGitlabUser(null)
+          setGitlabSignedIn(false)
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [ensureGitlab])
+
   const signInWithToken = useCallback(
     async (value: string) => {
       setError(null)
@@ -417,45 +522,89 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [ensureAccess, loadRepo, repo, snapshot],
   )
 
-  const gitlabToken = useCallback(async () => (await Secrets.getSecret({ key: 'gitlab' })).value, [])
+  const gitlabToken = useCallback(async () => ensureGitlab(), [ensureGitlab])
 
-  const setGitlabToken = useCallback(async (value: string) => {
-    if (value.trim()) await Secrets.setSecret({ key: 'gitlab', value: value.trim() })
-    else await Secrets.deleteSecret({ key: 'gitlab' })
-  }, [])
+  const setGitlabToken = useCallback(
+    async (value: string) => {
+      const trimmed = value.trim()
+      if (!trimmed) {
+        await clearGitlab()
+        return
+      }
+      await persistGitlab(gitlabGrantFromToken(trimmed))
+      try {
+        setGitlabUser(await fetchGitlabUser(trimmed))
+      } catch {
+        setGitlabUser(null)
+      }
+    },
+    [clearGitlab, persistGitlab],
+  )
+
+  const beginGitlabDeviceFlow = useCallback(async (id: string) => {
+    const trimmed = id.trim()
+    if (!trimmed) throw new Error('Add a GitLab application id first.')
+    setGitlabClientId(trimmed)
+    return startGitlabDeviceFlow(trimmed)
+  }, [setGitlabClientId])
+
+  const finishGitlabDeviceFlow = useCallback(
+    async (id: string, start: GitlabDeviceStart, signal: AbortSignal) => {
+      setError(null)
+      setBusy('Waiting for GitLab')
+      try {
+        const grant = await pollGitlabDeviceFlow(id.trim(), start, signal)
+        await persistGitlab(grant)
+        setGitlabUser(await fetchGitlabUser(grant.accessToken))
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'GitLab sign-in failed')
+        throw cause
+      } finally {
+        setBusy(null)
+      }
+    },
+    [persistGitlab],
+  )
+
+  const signOutGitlab = useCallback(async () => {
+    await clearGitlab()
+  }, [clearGitlab])
 
   const applyGitlabProject = useCallback(
     async (project: { id: string; path: string }, importing: boolean) => {
       if (!grantRef.current || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
-      const gitlab = await gitlabToken()
-      if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+      const gitlab = await ensureGitlab()
+      const grant = gitlabGrantRef.current
+      if (!gitlab || !grant) throw new Error('Sign in to GitLab, or save a personal access token, first.')
       const access = await ensureAccess()
       const changes = gitlabProjectChanges(snapshot.workflowFiles, project)
       if (changes.length > 0) {
         setBusy('Writing the release project')
         await commitFiles(access, repo, snapshot.branch, `Publish releases to ${project.path}`, changes)
       }
-      setBusy('Saving the GitLab token to GitHub')
-      await setActionsSecret(access, repo, 'GITLAB_TOKEN', gitlab)
+      setBusy(grant.kind === 'oauth' ? 'Creating a project access token' : 'Saving the GitLab token to GitHub')
+      const secret = grant.kind === 'oauth' ? await createProjectAccessToken(gitlab, project.id) : gitlab
+      await setActionsSecret(access, repo, 'GITLAB_TOKEN', secret)
       await loadRepo(access, repo)
-      return importing
+      const published = importing
         ? `Release project ${project.path} is saved. GitLab is still importing the repository.`
         : `Releases will publish to ${project.path}.`
+      return grant.kind === 'oauth' ? `${published} GitHub Actions will use a project access token.` : published
     },
-    [ensureAccess, gitlabToken, loadRepo, repo, snapshot],
+    [ensureAccess, ensureGitlab, loadRepo, repo, snapshot],
   )
 
   const listGitlabProjects = useCallback(async () => {
-    const gitlab = await gitlabToken()
-    if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+    const gitlab = await ensureGitlab()
+    if (!gitlab) throw new Error('Sign in to GitLab, or save a personal access token, first.')
     return listOwnedProjects(gitlab)
-  }, [gitlabToken])
+  }, [ensureGitlab])
 
   const createGitlabReleaseProject = useCallback(
     async (name: string) => {
       if (!grantRef.current || !repo || !snapshot) throw new Error('Sign in and choose a repository first.')
-      const gitlab = await gitlabToken()
-      if (!gitlab) throw new Error('Save a GitLab token with the api scope first.')
+      const gitlab = await ensureGitlab()
+      if (!gitlab) throw new Error('Sign in to GitLab, or save a personal access token, first.')
       setError(null)
       setBusy('Creating the GitLab project')
       try {
@@ -476,7 +625,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [applyGitlabProject, ensureAccess, repo, snapshot],
+    [applyGitlabProject, ensureGitlab, repo, snapshot],
   )
 
   const configureGitlabRelease = useCallback(
@@ -521,6 +670,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       push,
       runWorkflow,
       enableWorkflow,
+      gitlabUser,
+      gitlabSignedIn,
+      gitlabClientId,
+      setGitlabClientId,
+      beginGitlabDeviceFlow,
+      finishGitlabDeviceFlow,
+      signOutGitlab,
       gitlabToken,
       setGitlabToken,
       listGitlabProjects,
@@ -552,6 +708,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       push,
       runWorkflow,
       enableWorkflow,
+      gitlabUser,
+      gitlabSignedIn,
+      gitlabClientId,
+      setGitlabClientId,
+      beginGitlabDeviceFlow,
+      finishGitlabDeviceFlow,
+      signOutGitlab,
       gitlabToken,
       setGitlabToken,
       listGitlabProjects,
