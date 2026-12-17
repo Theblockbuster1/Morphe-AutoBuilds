@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { githubClientId, type DeviceStart } from '@/build/github'
+import { githubClientId, visibleRepos, type DeviceStart } from '@/build/github'
 import { UPSTREAM_REPO } from '@/build/model'
 import { useSession } from '@/build/session'
 import { GitlabSection } from '@/screens/GitlabSection'
 import { DeviceSignIn } from '@/screens/DeviceSignIn'
 import { Button, Card, ListItem, TextField } from '@/ui/primitives'
+import { Icon } from '@/ui/icons'
 import { SectionHeader } from '@/ui/layout'
 import { useSnackbar } from '@/ui/primitives'
 
@@ -12,9 +13,11 @@ export function AccountSection() {
   const session = useSession()
   const { show } = useSnackbar()
   const [token, setToken] = useState('')
+  const [query, setQuery] = useState('')
   const [device, setDevice] = useState<DeviceStart | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const githubBusy = session.busy === 'Starting GitHub sign-in' || session.busy === 'Waiting for GitHub'
+  const choices = visibleRepos(session.repos, query)
 
   return (
     <>
@@ -27,17 +30,36 @@ export function AccountSection() {
             <p className="md-body-medium mt-2 text-on-surface">
               {session.repo ? `Writing to ${session.repo}` : 'Choose a repository.'}
             </p>
-            <div className="mt-3 flex flex-col gap-1">
-              {session.repos
-                .filter((item) => item.fullName.toLowerCase().includes('morphe'))
-                .map((item) => (
+            {session.busy && <p className="md-body-small mt-1 text-on-surface-variant">{session.busy}</p>}
+            {session.error && <p className="md-body-medium mt-1 text-error">{session.error}</p>}
+            <div className="mt-3">
+              <TextField
+                label="Find a repository"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                helper="Repositories this sign-in can access. Tap one to use it."
+              />
+            </div>
+            <div className="mt-3 flex max-h-80 flex-col gap-1 overflow-y-auto">
+              {choices.map((item) => {
+                const selected = item.fullName === session.repo
+                return (
                   <ListItem
                     key={item.fullName}
                     headline={item.fullName}
                     supporting={item.defaultBranch}
+                    trailing={selected ? <Icon name="check" size={20} className="text-primary" /> : undefined}
                     onClick={() => void session.selectRepo(item.fullName)}
                   />
-                ))}
+                )
+              })}
+              {choices.length === 0 && (
+                <p className="md-body-medium text-on-surface-variant">
+                  {session.repos.length === 0
+                    ? 'GitHub returned no repositories for this account.'
+                    : 'No repository matches that name.'}
+                </p>
+              )}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="tonal" onClick={() => void session.forkRepo()}>

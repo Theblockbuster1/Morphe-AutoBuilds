@@ -223,22 +223,57 @@ export function refreshRequestBody(clientId: string, refreshToken: string): Reco
   }
 }
 
-export async function listRepos(token: string): Promise<RepoChoice[]> {
+type RepoPayload = {
+  name: string
+  full_name: string
+  private: boolean
+  default_branch: string
+  description: string | null
+  owner: { login: string }
+}
+
+function repoChoice(repo: RepoPayload): RepoChoice {
+  return {
+    fullName: repo.full_name,
+    isPrivate: repo.private,
+    defaultBranch: repo.default_branch,
+    description: repo.description,
+  }
+}
+
+/** Morphe repositories first. The API order otherwise stays, which is recently updated. */
+export function visibleRepos(repos: RepoChoice[], query: string): RepoChoice[] {
+  const needle = query.trim().toLowerCase()
+  const matched = needle ? repos.filter((repo) => repo.fullName.toLowerCase().includes(needle)) : [...repos]
+  return matched.sort((left, right) => {
+    const rank = (repo: RepoChoice) => (repo.fullName.toLowerCase().includes('morphe') ? 0 : 1)
+    return rank(left) - rank(right)
+  })
+}
+
+export async function listRepos(token: string, login?: string): Promise<RepoChoice[]> {
   const repos: RepoChoice[] = []
+  const seen = new Set<string>()
+  const add = (repo: RepoPayload) => {
+    if (!repo.full_name || seen.has(repo.full_name)) return
+    seen.add(repo.full_name)
+    repos.push(repoChoice(repo))
+  }
   for (let page = 1; page <= 4; page += 1) {
-    const batch = await requestJson<{ name: string; full_name: string; private: boolean; default_branch: string; description: string | null; owner: { login: string } }[]>(
-      `https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner`,
+    const batch = await requestJson<RepoPayload[]>(
+      `https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`,
       { headers: ghHeaders(token) },
     )
-    for (const repo of batch) {
-      repos.push({
-        fullName: repo.full_name,
-        isPrivate: repo.private,
-        defaultBranch: repo.default_branch,
-        description: repo.description,
-      })
-    }
+    if (!Array.isArray(batch)) break
+    for (const repo of batch) add(repo)
     if (batch.length < 100) break
+  }
+  if (login) {
+    const fullName = `${login}/Morphe-AutoBuilds`
+    if (!seen.has(fullName)) {
+      const response = await request(`https://api.github.com/repos/${fullName}`, { headers: ghHeaders(token) })
+      if (response.status === 200) add(JSON.parse(response.text) as RepoPayload)
+    }
   }
   return repos
 }
