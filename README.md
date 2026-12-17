@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon.png" width="160" alt="AutoBuilds icon" />
+
 # 🔧 Automated Android Build Pipeline
 
 [![Daily Build](https://img.shields.io/github/actions/workflow/status/RookieEnough/Morphe-AutoBuilds/patch.yml?label=Daily%20Build&style=for-the-badge&color=2ea44f)](https://github.com/RookieEnough/Morphe-AutoBuilds/actions/workflows/patch.yml)
@@ -202,7 +204,9 @@ the GitLab `latest` release incrementally:
 * the prune refuses to run if none of the kept APKs exist in the registry, so a
   half-written manifest can never wipe the release;
 * a manual publish (no manifest in the bundle) only drops older versions of the
-  same app/arch/patch build, never other apps.
+  same app/arch/patch build, never other apps;
+* `assets/icon.png` is uploaded as the GitLab project's avatar, so the icon
+  shown on the project that hosts the apps stays in step with this repository.
 
 To clean up immediately without waiting for the nightly run, dispatch
 *Rebuild GitLab Release Links* with `prune` enabled

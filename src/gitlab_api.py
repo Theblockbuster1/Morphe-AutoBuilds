@@ -51,6 +51,28 @@ def _headers() -> Dict[str, str]:
     return {"PRIVATE-TOKEN": token}
 
 
+def set_project_avatar(image_path: str | Path) -> None:
+    """Set the GitLab project's avatar from a PNG or JPEG.
+
+    This is the icon shown on the project that hosts the built apps.
+    """
+    image_path = Path(image_path)
+    mime = "image/png" if image_path.suffix.lower() == ".png" else "image/jpeg"
+    # Bytes, not a file handle: api() may retry the request.
+    payload = image_path.read_bytes()
+    response = api(
+        "PUT",
+        "",
+        files={"avatar": (image_path.name, payload, mime)},
+    )
+    if response.status_code not in (200, 201):
+        raise RuntimeError(
+            f"Project avatar upload failed ({response.status_code}): "
+            f"{response.text[:300]}"
+        )
+    _log.info("Updated the GitLab project avatar")
+
+
 def api(method: str, path: str, **kwargs: Any) -> requests.Response:
     url = f"{_base()}/projects/{_project()}{path}"
     headers = _headers()

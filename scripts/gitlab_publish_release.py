@@ -286,6 +286,22 @@ def verify_release_healthy(tag: str) -> tuple[bool, str]:
     return True, f"release OK ({len(links)} asset links, {len(pkg_apks)} package APKs)"
 
 
+def sync_project_avatar() -> None:
+    """Make assets/icon.png the avatar of the GitLab project that hosts the apps.
+
+    A failed upload is logged and ignored so a missing permission cannot block
+    publishing the APKs.
+    """
+    icon = Path(__file__).resolve().parent.parent / "assets" / "icon.png"
+    if not icon.is_file():
+        logging.info("No assets/icon.png; leaving the project avatar unchanged")
+        return
+    try:
+        gitlab_api.set_project_avatar(icon)
+    except Exception as e:
+        logging.warning(f"Could not set the project avatar: {e}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apks-dir", required=False, default=None)
@@ -316,6 +332,8 @@ def main() -> int:
         healthy, detail = verify_release_healthy(args.tag)
         logging.info(f"Verify release '{args.tag}': {detail}")
         return 0 if healthy else 1
+
+    sync_project_avatar()
 
     if not args.apks_dir:
         ap.error("--apks-dir is required unless --rebuild-links is used")
