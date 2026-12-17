@@ -52,7 +52,7 @@ export function AccountSection() {
               Sign in to commit the build configuration and start GitHub Actions.
             </p>
             <div className="mt-3 flex flex-col gap-3">
-              <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Public device-flow client. No secret is stored." />
+              <TextField label="OAuth client id" value={session.clientId} onChange={(event) => session.setClientId(event.target.value)} helper="Public device-flow client. No secret is stored. Sign-in refreshes on this device." />
               <Button
                 icon="open-in-new"
                 disabled={!session.clientId.trim() || Boolean(session.busy)}

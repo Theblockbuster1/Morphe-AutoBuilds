@@ -24,7 +24,35 @@ export interface DeviceStart {
   interval: number
 }
 
-const SCOPE = 'repo workflow read:user'
+/** Device-flow sign-in. A personal access token has no refresh token and no expiry. */
+export interface GithubGrant {
+  accessToken: string
+  refreshToken: string | null
+  accessExpiresAt: number | null
+  refreshExpiresAt: number | null
+  clientId: string | null
+}
+
+interface OauthTokenBody {
+  access_token?: string
+  refresh_token?: string
+  expires_in?: number
+  refresh_token_expires_in?: number
+  error?: string
+  error_description?: string
+}
+
+/** Refresh this long before GitHub expires the access token. */
+export const ACCESS_REFRESH_SKEW_MS = 5 * 60 * 1000
+
+export class GithubReauthError extends Error {
+  constructor(message = 'GitHub sign-in expired. Sign in again.') {
+    super(message)
+    this.name = 'GithubReauthError'
+  }
+}
+
+const SCOPE = 'repo workflow read:user offline_access'
 
 export async function fetchProfile(token: string): Promise<Profile> {
   const user = await requestJson<{ login: string; name?: string | null; avatar_url?: string }>('https://api.github.com/user', {
@@ -52,7 +80,7 @@ export async function startDeviceFlow(clientId: string): Promise<DeviceStart> {
   }
 }
 
-export async function pollDeviceFlow(clientId: string, start: DeviceStart, signal: AbortSignal): Promise<string> {
+export async function pollDeviceFlow(clientId: string, start: DeviceStart, signal: AbortSignal): Promise<GithubGrant> {
   let interval = start.interval
   while (!signal.aborted) {
     await sleep(interval * 1000, signal)
@@ -65,8 +93,8 @@ export async function pollDeviceFlow(clientId: string, start: DeviceStart, signa
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
       }),
     })
-    const body = JSON.parse(response.text) as { access_token?: string; error?: string; error_description?: string }
-    if (body.access_token) return body.access_token
+    const body = parseOauthBody(response.text)
+    if (body.access_token) return grantFromOauthBody(body, Date.now(), clientId)
     if (body.error === 'authorization_pending') continue
     if (body.error === 'slow_down') {
       interval += 5
@@ -75,6 +103,90 @@ export async function pollDeviceFlow(clientId: string, start: DeviceStart, signa
     throw new Error(body.error_description || body.error || 'GitHub did not authorize this device')
   }
   throw new Error('Sign-in cancelled')
+}
+
+/** Exchange a device-flow refresh token. GitHub does not require the client secret for that flow. */
+export async function refreshGithubGrant(clientId: string, refreshToken: string, now = Date.now()): Promise<GithubGrant> {
+  const response = await request('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(refreshRequestBody(clientId, refreshToken)),
+  })
+  const body = parseOauthBody(response.text)
+  if (body.error === 'bad_refresh_token') throw new GithubReauthError()
+  if (body.error || !body.access_token) {
+    throw new Error(body.error_description || body.error || 'GitHub did not refresh the sign-in')
+  }
+  return grantFromOauthBody(body, now, clientId)
+}
+
+export function grantFromAccessToken(accessToken: string): GithubGrant {
+  return {
+    accessToken,
+    refreshToken: null,
+    accessExpiresAt: null,
+    refreshExpiresAt: null,
+    clientId: null,
+  }
+}
+
+export function grantFromOauthBody(body: OauthTokenBody, now: number, clientId: string | null): GithubGrant {
+  if (!body.access_token) {
+    throw new Error(body.error_description || body.error || 'GitHub did not return an access token')
+  }
+  return {
+    accessToken: body.access_token,
+    refreshToken: body.refresh_token ?? null,
+    accessExpiresAt: expiryAt(now, body.expires_in),
+    refreshExpiresAt: body.refresh_token ? expiryAt(now, body.refresh_token_expires_in) : null,
+    clientId,
+  }
+}
+
+export function grantNeedsRefresh(grant: GithubGrant, now: number): boolean {
+  if (!grant.refreshToken || grant.accessExpiresAt == null) return false
+  return now + ACCESS_REFRESH_SKEW_MS >= grant.accessExpiresAt
+}
+
+export function refreshTokenExpired(grant: GithubGrant, now: number): boolean {
+  return grant.refreshExpiresAt != null && now >= grant.refreshExpiresAt
+}
+
+export function serializeGrant(grant: GithubGrant): string {
+  return JSON.stringify({
+    v: 1,
+    accessToken: grant.accessToken,
+    refreshToken: grant.refreshToken,
+    accessExpiresAt: grant.accessExpiresAt,
+    refreshExpiresAt: grant.refreshExpiresAt,
+    clientId: grant.clientId,
+  })
+}
+
+/** A raw token from an older build is a non-expiring personal access token. */
+export function parseStoredGrant(raw: string): GithubGrant {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('{')) return grantFromAccessToken(trimmed)
+  const body = JSON.parse(trimmed) as Partial<GithubGrant>
+  if (typeof body.accessToken !== 'string' || !body.accessToken) {
+    throw new Error('Stored GitHub sign-in is unreadable')
+  }
+  return {
+    accessToken: body.accessToken,
+    refreshToken: typeof body.refreshToken === 'string' && body.refreshToken ? body.refreshToken : null,
+    accessExpiresAt: typeof body.accessExpiresAt === 'number' ? body.accessExpiresAt : null,
+    refreshExpiresAt: typeof body.refreshExpiresAt === 'number' ? body.refreshExpiresAt : null,
+    clientId: typeof body.clientId === 'string' && body.clientId ? body.clientId : null,
+  }
+}
+
+/** Device-flow refresh sends the public client id only. */
+export function refreshRequestBody(clientId: string, refreshToken: string): Record<string, string> {
+  return {
+    client_id: clientId,
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+  }
 }
 
 export async function listRepos(token: string): Promise<RepoChoice[]> {
@@ -358,6 +470,19 @@ function parseMaybe<T>(text: string | undefined, parse: (value: string) => T, fa
     return parse(text)
   } catch {
     return fallback
+  }
+}
+
+function expiryAt(now: number, seconds: number | undefined): number | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null
+  return now + seconds * 1000
+}
+
+function parseOauthBody(text: string): OauthTokenBody {
+  try {
+    return JSON.parse(text) as OauthTokenBody
+  } catch {
+    throw new Error('GitHub returned an unreadable token response')
   }
 }
 
