@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Icon for Morphe-AutoBuilds: auto-refresh ring. Original artwork; contains no Morphe logo elements. -->
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <linearGradient id="g" x1="96" y1="120" x2="416" y2="392" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#1E5AA8"/>
+            <stop offset="1" stop-color="#00AFAE"/>
+        </linearGradient>
+    </defs>
+
+    <rect id="Frame" x="8" y="8" width="496" height="496" rx="112" fill="#F1F3F6"/>
+
+    <g id="Refresh">
+        <g fill="none" stroke="url(#g)" stroke-width="34" stroke-linecap="round">
+            <path d="M101.89,312.09 A164,164 0 0 1 338,113.97"/>
+            <path d="M410.11,199.91 A164,164 0 0 1 174,398.03"/>
+        </g>
+        <g fill="url(#g)" stroke="url(#g)" stroke-width="10" stroke-linejoin="round">
+            <path d="M358.54,70.4 L384.23,149.9 L310.54,153.54 Z"/>
+            <path d="M153.46,441.6 L127.77,362.1 L201.46,358.46 Z"/>
+        </g>
+    </g>
+
+    <g id="OpenBox" fill="none" stroke="url(#g)" stroke-linecap="round" stroke-linejoin="round" stroke-width="17">
+        <path id="Opening" d="M184,211 L256,176 L328,211 L256,246 Z"/>
+        <path id="FlapLeft" d="M184,211 L139.36,232.7 L211.36,267.7 L256,246"/>
+        <path id="FlapRight" d="M328,211 L372.64,232.7 L300.64,267.7 L256,246"/>
+        <path id="Walls" d="M184,254.4 V299 L256,334 L328,299 V254.4 M256,246 V334"/>
+    </g>
+</svg>
