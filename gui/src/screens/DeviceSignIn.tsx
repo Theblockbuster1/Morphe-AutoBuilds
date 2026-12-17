@@ -1,13 +1,41 @@
 import { useEffect } from 'react'
 import { Capacitor } from '@capacitor/core'
+import { copiedToClipboardMessage, copyText } from '@/build/clipboard'
 import { openExternal } from '@/build/open'
-import { Button } from '@/ui/primitives'
+import { log } from '@/diagnostics/logger'
+import { Button, useSnackbar } from '@/ui/primitives'
+
+/** Long enough to read the toast before the sign-in page covers the app. */
+const OPEN_AFTER_COPY_MS = 900
 
 export function DeviceSignIn({ code, url }: { code: string; url: string }) {
+  const { show } = useSnackbar()
+
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return
-    openExternal(url)
-  }, [code, url])
+    let cancelled = false
+    let openTimer: number | undefined
+
+    void (async () => {
+      try {
+        await copyText(code)
+        if (cancelled) return
+        show({ message: copiedToClipboardMessage(code) })
+      } catch (error) {
+        log.warn('ui', 'Clipboard write failed', error)
+        if (cancelled) return
+        show({ message: 'Could not access the clipboard.' })
+      }
+      if (!Capacitor.isNativePlatform() || cancelled) return
+      openTimer = window.setTimeout(() => {
+        if (!cancelled) openExternal(url)
+      }, OPEN_AFTER_COPY_MS)
+    })()
+
+    return () => {
+      cancelled = true
+      if (openTimer !== undefined) window.clearTimeout(openTimer)
+    }
+  }, [code, url, show])
 
   const open = () => openExternal(url)
 
