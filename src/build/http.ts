@@ -18,10 +18,7 @@ export function devRewrite(url: string): string {
 
 export async function request(url: string, init: RequestInit = {}): Promise<{ status: number; text: string }> {
   const method = (init.method ?? 'GET').toUpperCase()
-  const headers: Record<string, string> = {}
-  new Headers(init.headers).forEach((value, key) => {
-    headers[key] = value
-  })
+  const headers = headerRecord(init.headers)
   const finalUrl = devRewrite(url)
 
   if (Capacitor.isNativePlatform()) {
@@ -47,6 +44,18 @@ export async function requestOk(url: string, init?: RequestInit): Promise<{ stat
     throw new Error(messageFor(response.status, response.text))
   }
   return response
+}
+
+function headerRecord(init: HeadersInit | undefined): Record<string, string> {
+  if (!init) return {}
+  if (init instanceof Headers || Array.isArray(init)) {
+    const headers: Record<string, string> = {}
+    new Headers(init).forEach((value, key) => {
+      headers[key] = value
+    })
+    return headers
+  }
+  return { ...init }
 }
 
 function nativeBody(body: RequestInit['body'], headers: Record<string, string>): unknown {

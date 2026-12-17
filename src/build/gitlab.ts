@@ -1,3 +1,4 @@
+import { deviceSignInUrl } from './device'
 import { request, requestJson } from './http'
 
 export interface GitlabAsset {
@@ -215,7 +216,7 @@ export async function startGitlabDeviceFlow(clientId: string): Promise<GitlabDev
   return {
     deviceCode: body.device_code,
     userCode: body.user_code,
-    verificationUri: body.verification_uri_complete || body.verification_uri,
+    verificationUri: deviceSignInUrl(body.verification_uri, body.user_code, body.verification_uri_complete),
     interval: body.interval ?? 5,
   }
 }
