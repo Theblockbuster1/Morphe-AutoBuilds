@@ -82,9 +82,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete gui-test --yes --cleanup-tag || true
-          gh release create gui-test gui/morphe-autobuilds-gui-debug.apk \
-            --prerelease \
-            --target "$GITHUB_SHA" \
-            --title "GUI test build" \
-            --notes "Debug APK from ${GITHUB_SHA} on ${GITHUB_REF_NAME}."
+          # GitHub occasionally answers 500 while replacing this moving tag.
+          # The APK is already built by then, so retry the publish before failing.
+          for attempt in 1 2 3; do
+            gh release delete gui-test --yes --cleanup-tag || true
+            if gh release create gui-test gui/morphe-autobuilds-gui-debug.apk \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "GUI test build" \
+              --notes "Debug APK from ${GITHUB_SHA} on ${GITHUB_REF_NAME}."; then
+              exit 0
+            fi
+            echo "Publishing gui-test failed (attempt ${attempt})."
+            sleep $((attempt * 10))
+          done
+          exit 1
