@@ -28,48 +28,65 @@ export function AccountSection() {
             <p className="md-title-small text-on-surface">{session.profile.name || session.profile.login}</p>
             <p className="md-body-small text-on-surface-variant">@{session.profile.login}</p>
             <p className="md-body-medium mt-2 text-on-surface">
-              {session.repo ? `Writing to ${session.repo}` : 'Choose a repository.'}
+              {session.missingRepo
+                ? `Couldn't find ${session.missingRepo}.`
+                : session.repo
+                  ? `Writing to ${session.repo}`
+                  : 'Choose a repository.'}
             </p>
             {session.busy && <p className="md-body-small mt-1 text-on-surface-variant">{session.busy}</p>}
             {session.error && <p className="md-body-medium mt-1 text-error">{session.error}</p>}
-            <div className="mt-3">
-              <TextField
-                label="Find a repository"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                helper="Repositories this sign-in can access. Tap one to use it."
-              />
-            </div>
-            <div className="mt-3 flex max-h-80 flex-col gap-1 overflow-y-auto">
-              {choices.map((item) => {
-                const selected = item.fullName === session.repo
-                return (
-                  <ListItem
-                    key={item.fullName}
-                    headline={item.fullName}
-                    supporting={item.defaultBranch}
-                    trailing={selected ? <Icon name="check" size={20} className="text-primary" /> : undefined}
-                    onClick={() => void session.selectRepo(item.fullName)}
+            {session.catalogOpen && !session.resolving && (
+              <>
+                <div className="mt-3">
+                  <TextField
+                    label="Find a repository"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    helper="Repositories this sign-in can access. Tap one to use it."
                   />
-                )
-              })}
-              {choices.length === 0 && (
-                <p className="md-body-medium text-on-surface-variant">
-                  {session.repos.length === 0
-                    ? 'GitHub returned no repositories for this account.'
-                    : 'No repository matches that name.'}
-                </p>
-              )}
-            </div>
+                </div>
+                <div className="mt-3 flex max-h-80 flex-col gap-1 overflow-y-auto">
+                  {choices.map((item) => {
+                    const selected = item.fullName === session.repo
+                    return (
+                      <ListItem
+                        key={item.fullName}
+                        headline={item.fullName}
+                        supporting={item.defaultBranch}
+                        trailing={selected ? <Icon name="check" size={20} className="text-primary" /> : undefined}
+                        onClick={() => void session.selectRepo(item.fullName)}
+                      />
+                    )
+                  })}
+                  {choices.length === 0 && !session.busy && (
+                    <p className="md-body-medium text-on-surface-variant">
+                      {session.repos.length === 0
+                        ? 'GitHub returned no repositories for this account.'
+                        : 'No repository matches that name.'}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="tonal" onClick={() => void session.forkRepo()}>
-                Fork Morphe-AutoBuilds
-              </Button>
+              {session.catalogOpen && !session.resolving && (
+                <Button variant="tonal" onClick={() => void session.forkRepo()}>
+                  Fork Morphe-AutoBuilds
+                </Button>
+              )}
+              {!session.catalogOpen && !session.resolving && (
+                <Button variant="tonal" onClick={() => void session.browseRepos()}>
+                  Choose a repository
+                </Button>
+              )}
               <Button variant="outlined" onClick={() => void session.signOut()}>
                 Sign out
               </Button>
             </div>
-            <p className="md-body-small mt-3 text-on-surface-variant">Forks {UPSTREAM_REPO}, the original pipeline.</p>
+            {session.catalogOpen && !session.resolving && (
+              <p className="md-body-small mt-3 text-on-surface-variant">Forks {UPSTREAM_REPO}, the original pipeline.</p>
+            )}
           </>
         ) : (
           <>
