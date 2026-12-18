@@ -394,6 +394,12 @@ export function parseCommunityStore(raw: unknown): Record<string, StoreApp> {
   return store;
 }
 
+/**
+ * Bump when community patch parsing changes in a way a cached snapshot would
+ * keep wrong. Sync treats a mismatch as "download and parse again".
+ */
+export const COMMUNITY_PARSER_REVISION = 2;
+
 export function parseCommunityIndex(
   raw: unknown,
   resolveGroup: (key: number) => NormalizedCompatibility[],
@@ -418,7 +424,12 @@ export function parseCommunityIndex(
       return {
         name: asString(p.name) ?? 'Unnamed patch',
         description: asString(p.description),
-        default: asBool(p.default, true),
+        /*
+         * The community crawl writes `"default": true` and drops the key when a
+         * patch is off. Treating a missing key as on checks every one of those
+         * patches, including ones like NewX: Clone that the build will not apply.
+         */
+        default: asBool(p.default),
         compatiblePackagesKey: key ?? undefined,
       };
     });
