@@ -213,56 +213,78 @@ async function syncOne(
   };
 
   const previousBundles = previous?.bundles.filter((b) => b.sourceId === source.id) ?? [];
+  const conditional = conditionalRevalidation(source.indexUrl);
 
   let response;
   try {
     response = await httpGet({
       url: source.indexUrl,
-      etag: cached?.etag ?? null,
-      lastModified: cached?.lastModified ?? null,
+      etag: conditional ? (cached?.etag ?? null) : null,
+      lastModified: conditional ? (cached?.lastModified ?? null) : null,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const saved = planNotModified(previousBundles.length, cached?.body);
+    if (saved.action === 'keep') {
+      // The patches are already on the device. A refresh that times out must
+      // not replace a successful sync with an error badge.
+      log.warn('registry', `${source.name}: ${message}; keeping the saved patches`);
+      return reuse(base, previousBundles, Math.round(performance.now() - started));
+    }
+    if (saved.action === 'parse') {
+      log.warn('registry', `${source.name}: ${message}; using the saved copy`);
+      return await parseFetched(source, saved.body, previousBundles, warnings, base, started, true);
+    }
     warnings.push(`${source.name}: ${message}`);
-    // A failed fetch is survivable: show the last known good data for this source.
-    return {
-      ...base,
-      bundles: previousBundles,
-      notModified: previousBundles.length > 0,
-      error: message,
-      durationMs: Math.round(performance.now() - started),
-      bundleCount: previousBundles.length,
-      patchCount: previousBundles.reduce((n, b) => n + b.patches.length, 0),
-    };
+    return kept(base, previousBundles, message, Math.round(performance.now() - started));
   }
 
-  if (response.notModified && previousBundles.length > 0) {
-    return {
-      ...base,
-      ok: true,
-      notModified: true,
-      bundles: previousBundles,
-      durationMs: Math.round(performance.now() - started),
-      bundleCount: previousBundles.length,
-      patchCount: previousBundles.reduce((n, b) => n + b.patches.length, 0),
-    };
+  if (response.notModified || response.status === 304) {
+    const saved = planNotModified(previousBundles.length, cached?.body);
+    if (saved.action === 'keep') {
+      return reuse(base, previousBundles, Math.round(performance.now() - started));
+    }
+    if (saved.action === 'parse') {
+      return await parseFetched(source, saved.body, previousBundles, warnings, base, started, true);
+    }
+    // The server says nothing changed, and we have neither a parse nor a body.
+    // Ask again with no validators so a 304 cannot become a permanent error.
+    try {
+      response = await httpGet({ url: source.indexUrl });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      warnings.push(`${source.name}: ${message}`);
+      return kept(base, previousBundles, message, Math.round(performance.now() - started));
+    }
   }
 
   if (!response.ok) {
+    const saved =
+      response.status === 304 || response.status >= 500
+        ? planNotModified(previousBundles.length, cached?.body)
+        : { action: 'refetch' as const };
+    if (saved.action === 'keep') {
+      if (response.status !== 304) {
+        log.warn('registry', `${source.name}: HTTP ${response.status}; keeping the saved patches`);
+      }
+      return reuse(base, previousBundles, response.durationMs);
+    }
+    if (saved.action === 'parse') {
+      log.warn('registry', `${source.name}: HTTP ${response.status}; using the saved copy`);
+      return parseFetched(source, saved.body, previousBundles, warnings, base, started, true);
+    }
     // Cloudflare and friends answer 5xx with an HTML error page; saying so is
-    // far more useful than "Unexpected token < in JSON".
-    const message = `HTTP ${response.status}${response.status === 403 ? ' (rate limited or blocked)' : ''}`;
+    // far more useful than "Unexpected token < in JSON". A 304 is not a failure
+    // of the file, it means we asked "has this changed?" and then had nothing
+    // saved to keep.
+    const message =
+      response.status === 304
+        ? 'The server said this file has not changed, but there is no saved copy'
+        : `HTTP ${response.status}${response.status === 403 ? ' (rate limited or blocked)' : ''}`;
     warnings.push(`${source.name}: ${message}`);
-    return {
-      ...base,
-      bundles: previousBundles,
-      error: message,
-      durationMs: response.durationMs,
-      bytes: response.body.length,
-    };
+    return kept(base, previousBundles, message, response.durationMs, response.body.length);
   }
 
-  const bytes = response.body.length;
   await writeHttpCache({
     url: source.indexUrl,
     etag: getEtag(response),
@@ -272,19 +294,77 @@ async function syncOne(
     body: response.body,
   });
 
+  return parseFetched(source, response.body, previousBundles, warnings, base, started, false);
+}
+
+/**
+ * Codeberg takes about 30 seconds, or returns a gateway timeout, when a raw
+ * file is revalidated with `If-None-Match` or `If-Modified-Since`. The patch
+ * list itself is small, so a full GET is the request that actually finishes.
+ */
+export function conditionalRevalidation(url: string): boolean {
+  return !/codeberg\.org/i.test(url);
+}
+
+/** What a 304 (or a failed refresh) can still be read from. */
+export function planNotModified(
+  previousBundleCount: number,
+  cachedBody: string | null | undefined,
+): { action: 'keep' } | { action: 'parse'; body: string } | { action: 'refetch' } {
+  if (previousBundleCount > 0) return { action: 'keep' };
+  if (cachedBody) return { action: 'parse', body: cachedBody };
+  return { action: 'refetch' };
+}
+
+function reuse(base: OneResult, previousBundles: BundleEntry[], durationMs: number): OneResult {
+  return {
+    ...base,
+    source: { ...base.source, lastSyncError: null },
+    ok: true,
+    notModified: true,
+    bundles: previousBundles,
+    error: null,
+    durationMs,
+    bundleCount: previousBundles.length,
+    patchCount: previousBundles.reduce((n, b) => n + b.patches.length, 0),
+  };
+}
+
+function kept(
+  base: OneResult,
+  previousBundles: BundleEntry[],
+  message: string,
+  durationMs: number,
+  bytes = 0,
+): OneResult {
+  return {
+    ...base,
+    bundles: previousBundles,
+    notModified: previousBundles.length > 0,
+    error: message,
+    durationMs,
+    bytes,
+    bundleCount: previousBundles.length,
+    patchCount: previousBundles.reduce((n, b) => n + b.patches.length, 0),
+  };
+}
+
+async function parseFetched(
+  source: PatchSource,
+  body: string,
+  previousBundles: BundleEntry[],
+  warnings: string[],
+  base: OneResult,
+  started: number,
+  notModified: boolean,
+): Promise<OneResult> {
   let raw: unknown;
   try {
-    raw = JSON.parse(response.body);
-  } catch (error) {
+    raw = JSON.parse(body);
+  } catch {
     const message = `malformed JSON at ${source.indexUrl}`;
     warnings.push(`${source.name}: ${message}`);
-    return {
-      ...base,
-      bundles: previousBundles,
-      error: message,
-      bytes,
-      durationMs: response.durationMs,
-    };
+    return kept(base, previousBundles, message, Math.round(performance.now() - started), body.length);
   }
 
   try {
@@ -293,8 +373,8 @@ async function syncOne(
       source: { ...source, lastSyncAt: Date.now(), lastSyncError: null, version: parsed.version },
       bundles: parsed.bundles,
       ok: true,
-      notModified: false,
-      bytes,
+      notModified,
+      bytes: body.length,
       durationMs: Math.round(performance.now() - started),
       bundleCount: parsed.bundles.length,
       patchCount: parsed.bundles.reduce((n, b) => n + b.patches.length, 0),
@@ -305,13 +385,7 @@ async function syncOne(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     warnings.push(`${source.name}: ${message}`);
-    return {
-      ...base,
-      bundles: previousBundles,
-      error: message,
-      bytes,
-      durationMs: response.durationMs,
-    };
+    return kept(base, previousBundles, message, Math.round(performance.now() - started), body.length);
   }
 }
 
