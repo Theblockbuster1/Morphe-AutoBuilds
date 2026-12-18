@@ -263,12 +263,57 @@ export function repoFromSource(doc: unknown): { repo: string; host: Host; cli: '
 }
 
 export function findSourceName(snapshot: RemoteSnapshot, repo: string): string | null {
-  const want = repo.toLowerCase()
+  const want = normalizeRepo(repo)
   for (const [name, doc] of Object.entries(snapshot.sources)) {
     const parsed = repoFromSource(doc)
-    if (parsed && parsed.repo.toLowerCase() === want) return name
+    if (parsed && normalizeRepo(parsed.repo) === want) return name
   }
   return null
+}
+
+/**
+ * Several apps can use one patch repository. They share one source file.
+ * Numbered copies (`morphe-patches-2`) only exist when a different repository
+ * already took the plain name.
+ */
+export function canonicalSourceName(repo: string, names: string[], snapshot: RemoteSnapshot | null): string {
+  if (snapshot) {
+    const known = findSourceName(snapshot, repo)
+    if (known) return known
+  }
+  const base = slugify(normalizeRepo(repo).split('/').pop() || 'source')
+  if (names.includes(base) || names.length === 0) return base
+  return names.slice().sort((a, b) => a.length - b.length || a.localeCompare(b))[0]
+}
+
+export function unifyDraftSources(snapshot: RemoteSnapshot | null, draft: DraftEntry[]): DraftEntry[] {
+  const namesByRepo = new Map<string, string[]>()
+  for (const entry of draft) {
+    if (!entry.sourceRepo) continue
+    const key = normalizeRepo(entry.sourceRepo)
+    const names = namesByRepo.get(key)
+    if (names) names.push(entry.sourceName)
+    else namesByRepo.set(key, [entry.sourceName])
+  }
+  let changed = false
+  const next = draft.map((entry) => {
+    if (!entry.sourceRepo) return entry
+    const names = namesByRepo.get(normalizeRepo(entry.sourceRepo)) ?? []
+    const sourceName = canonicalSourceName(entry.sourceRepo, names, snapshot)
+    if (sourceName === entry.sourceName) return entry
+    changed = true
+    return { ...entry, sourceName }
+  })
+  return changed ? next : draft
+}
+
+function normalizeRepo(repo: string): string {
+  return repo
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase()
 }
 
 export function slugify(value: string): string {
@@ -358,25 +403,28 @@ export function draftFromSnapshot(snapshot: RemoteSnapshot): DraftEntry[] {
 }
 
 export function planCommit(snapshot: RemoteSnapshot, draft: DraftEntry[]): FileChange[] {
+  // Apps that picked the same repository share one source name, including copies
+  // that were numbered before that reuse existed.
+  const entries = unifyDraftSources(snapshot, draft)
   // Compare against the draft a fresh load would build. Re-rendering every file
   // marks untouched patch files, spacing, and unmatched arch rows as edits.
   const baseline = draftFromSnapshot(snapshot)
   const baseByKey = new Map(baseline.map((entry) => [entryKey(entry.appName, entry.sourceName), entry]))
-  const draftKeys = new Set(draft.map((entry) => entryKey(entry.appName, entry.sourceName)))
+  const draftKeys = new Set(entries.map((entry) => entryKey(entry.appName, entry.sourceName)))
   const changes: FileChange[] = []
 
-  const patchList = renderPatchConfig(patchEntries(snapshot, draft))
+  const patchList = renderPatchConfig(patchEntries(snapshot, entries))
   if (!sameJson(patchList, renderPatchConfig(patchEntries(snapshot, baseline)))) {
     changes.push({ path: 'patch-config.json', content: patchList })
   }
 
-  const archList = applyArchEdits(snapshot, draft, baseline, baseByKey, draftKeys)
+  const archList = applyArchEdits(snapshot, entries, baseline, baseByKey, draftKeys)
   const renderedArch = renderArchConfig(archList)
   if (!sameJson(renderedArch, renderArchConfig(snapshot.archList))) {
     changes.push({ path: 'arch-config.json', content: renderedArch })
   }
 
-  for (const entry of draft) {
+  for (const entry of entries) {
     const path = `patches/${entry.appName}-${entry.sourceName}.txt`
     const previousEntry = baseByKey.get(entryKey(entry.appName, entry.sourceName))
     const overridesChanged = previousEntry == null || !sameOverrides(entry.overrides, previousEntry.overrides)
