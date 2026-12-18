@@ -9,6 +9,7 @@ import type {
 } from './schema';
 import {
   normalizeCompatibilityPool,
+  COMMUNITY_PARSER_REVISION,
   parseCommunityIndex,
   parseCommunityStore,
   parseOfficialCompatibility,
@@ -91,10 +92,16 @@ export async function syncRegistry(options: SyncOptions): Promise<SyncReport> {
    * and a `const` declared after this point is in its temporal dead zone.
    */
   const needsFreshStore = !previous?.store || Object.keys(previous.store).length === 0;
+  /*
+   * A 304 would keep the previous parse. Snapshots written before the
+   * community parser started treating a missing `default` as off still have
+   * those patches checked, so they have to be fetched and parsed again once.
+   */
+  const staleParser = previous?.parserRevision !== COMMUNITY_PARSER_REVISION;
 
   const results = await mapWithConcurrency(active, 4, async (source) => {
     const result = await syncOne(source, previous, warnings, {
-      bypassCache: needsFreshStore && source.kind === 'community',
+      bypassCache: (needsFreshStore || staleParser) && source.kind === 'community',
     });
     completed += 1;
     onProgress?.({
@@ -129,6 +136,7 @@ export async function syncRegistry(options: SyncOptions): Promise<SyncReport> {
     bundles,
     sources: results.map((r) => r.source),
     fetchedAt: Date.now(),
+    parserRevision: COMMUNITY_PARSER_REVISION,
     warnings,
     /*
      * Store metadata is merged rather than replaced, for the same reason the

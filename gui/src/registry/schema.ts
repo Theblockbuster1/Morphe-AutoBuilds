@@ -272,6 +272,12 @@ export interface RegistrySnapshot {
   bundles: BundleEntry[];
   sources: PatchSource[];
   fetchedAt: number;
+  /**
+   * Community parser generation that produced this snapshot. Absent on
+   * snapshots saved before omitted patch defaults were treated as off, which
+   * is the signal to re-parse instead of trusting a 304.
+   */
+  parserRevision?: number;
   /** Per-source parse diagnostics, surfaced in the log viewer. */
   warnings: string[];
   /**
