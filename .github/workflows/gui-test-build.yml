@@ -1,0 +1,86 @@
+name: GUI test build
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+on:
+  push:
+    paths:
+      - 'gui/**'
+      - '.github/workflows/gui-test-build.yml'
+  workflow_dispatch:
+
+# A newer commit on the same branch replaces the build already in progress.
+concurrency:
+  group: gui-test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install dependencies
+        working-directory: gui
+        run: npm ci
+
+      - name: Point Gradle at the Android SDK
+        working-directory: gui/android
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Build debug APK
+        working-directory: gui
+        run: npm run apk
+
+      - name: Name the APK
+        working-directory: gui
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk morphe-autobuilds-gui-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: morphe-autobuilds-gui-debug
+          path: gui/morphe-autobuilds-gui-debug.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      # One moving tag, so the download URL stays the same. A later push
+      # from any branch replaces this asset; the notes name which one.
+      - name: Publish gui-test prerelease
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete gui-test --yes --cleanup-tag || true
+          gh release create gui-test gui/morphe-autobuilds-gui-debug.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "GUI test build" \
+            --notes "Debug APK from ${GITHUB_SHA} on ${GITHUB_REF_NAME}."

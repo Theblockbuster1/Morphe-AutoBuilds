@@ -26,6 +26,9 @@ android/capacitor-cordova-android-plugins/build/
 *.aab
 *.keystore
 *.jks
+# Test key only. CI debug APKs share this certificate so a newer
+# test build can replace the one already installed.
+!android/app/debug.keystore
 
 # Editor / OS
 .idea/
