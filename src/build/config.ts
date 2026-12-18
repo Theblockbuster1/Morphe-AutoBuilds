@@ -238,10 +238,10 @@ export function renderDownload(download: DownloadDraft): string {
   return pretty({ name: download.name, package: download.packageName, version: download.version }, 4)
 }
 
-export function repoFromSource(doc: unknown): { repo: string; host: Host; cli: 'morphe' | 'revanced' } | null {
+export function repoFromSource(doc: unknown): { repo: string; host: Host; cli: 'morphe' | 'revanced'; tag: string } | null {
   if (!Array.isArray(doc)) return null
   let cli: 'morphe' | 'revanced' = 'morphe'
-  let found: { repo: string; host: Host } | null = null
+  let found: { repo: string; host: Host; tag: string } | null = null
   for (const entry of doc) {
     if (!isRecord(entry)) continue
     const repoName = String(entry.repo ?? '')
@@ -250,35 +250,62 @@ export function repoFromSource(doc: unknown): { repo: string; host: Host; cli: '
     if (repoName.toLowerCase().includes('revanced-cli')) cli = 'revanced'
     if (repoName.toLowerCase().includes('morphe-cli')) cli = 'morphe'
     if (provider === 'gitlab' && entry.project) {
-      found = { repo: String(entry.project), host: 'gitlab' }
+      found = { repo: String(entry.project), host: 'gitlab', tag: sourceTag(entry) }
       continue
     }
     if (!user || !repoName) continue
     if (repoName.toLowerCase().includes('cli')) continue
     const host: Host = provider === 'codeberg' ? 'codeberg' : 'github'
-    found = { repo: `${user}/${repoName}`, host }
+    found = { repo: `${user}/${repoName}`, host, tag: sourceTag(entry) }
   }
   if (!found) return null
   return { ...found, cli }
 }
 
-export function findSourceName(snapshot: RemoteSnapshot, repo: string): string | null {
-  const want = normalizeRepo(repo)
-  for (const [name, doc] of Object.entries(snapshot.sources)) {
-    const parsed = repoFromSource(doc)
-    if (parsed && normalizeRepo(parsed.repo) === want) return name
-  }
-  return null
+function sourceTag(entry: Record<string, unknown>): string {
+  const tag = String(entry.tag ?? 'latest').trim().toLowerCase()
+  return tag || 'latest'
 }
 
 /**
- * Several apps can use one patch repository. They share one source file.
- * Numbered copies (`morphe-patches-2`) only exist when a different repository
- * already took the plain name.
+ * The source file for a repository. `crimera/piko` at `latest` and the same
+ * repository at `dev` are different files, so a tag selects one of them.
+ * With no tag, the release file (`latest`, then the plain repository name)
+ * wins over a dev build that happens to be listed first.
  */
-export function canonicalSourceName(repo: string, names: string[], snapshot: RemoteSnapshot | null): string {
+export function findSourceName(snapshot: RemoteSnapshot, repo: string, tag?: string): string | null {
+  const want = normalizeRepo(repo)
+  const wantTag = tag?.trim().toLowerCase()
+  const matches: { name: string; tag: string }[] = []
+  for (const [name, doc] of Object.entries(snapshot.sources)) {
+    const parsed = repoFromSource(doc)
+    if (!parsed || normalizeRepo(parsed.repo) !== want) continue
+    if (wantTag && parsed.tag !== wantTag) continue
+    matches.push({ name, tag: parsed.tag })
+  }
+  if (matches.length === 0) return null
+  const slug = slugify(want.split('/').pop() || 'source')
+  matches.sort((a, b) => {
+    if (!wantTag && a.tag !== b.tag) {
+      if (a.tag === 'latest') return -1
+      if (b.tag === 'latest') return 1
+    }
+    const aSlug = a.name === slug ? 0 : 1
+    const bSlug = b.name === slug ? 0 : 1
+    if (aSlug !== bSlug) return aSlug - bSlug
+    return a.name.length - b.name.length || a.name.localeCompare(b.name)
+  })
+  return matches[0].name
+}
+
+/**
+ * Several apps can use one patch repository at the same tag. They share one
+ * source file. Numbered copies (`morphe-patches-2`) only exist when a
+ * different repository already took the plain name.
+ */
+export function canonicalSourceName(repo: string, names: string[], snapshot: RemoteSnapshot | null, tag = 'latest'): string {
   if (snapshot) {
-    const known = findSourceName(snapshot, repo)
+    const known = findSourceName(snapshot, repo, tag)
     if (known) return known
   }
   const base = slugify(normalizeRepo(repo).split('/').pop() || 'source')
@@ -287,24 +314,60 @@ export function canonicalSourceName(repo: string, names: string[], snapshot: Rem
 }
 
 export function unifyDraftSources(snapshot: RemoteSnapshot | null, draft: DraftEntry[]): DraftEntry[] {
-  const namesByRepo = new Map<string, string[]>()
+  const namesByKey = new Map<string, string[]>()
   for (const entry of draft) {
     if (!entry.sourceRepo) continue
-    const key = normalizeRepo(entry.sourceRepo)
-    const names = namesByRepo.get(key)
+    if (snapshot && committedSourceName(snapshot, entry)) continue
+    const key = sourceGroupKey(snapshot, entry)
+    const names = namesByKey.get(key)
     if (names) names.push(entry.sourceName)
-    else namesByRepo.set(key, [entry.sourceName])
+    else namesByKey.set(key, [entry.sourceName])
   }
   let changed = false
   const next = draft.map((entry) => {
     if (!entry.sourceRepo) return entry
-    const names = namesByRepo.get(normalizeRepo(entry.sourceRepo)) ?? []
-    const sourceName = canonicalSourceName(entry.sourceRepo, names, snapshot)
+    const committed = snapshot ? committedSourceName(snapshot, entry) : null
+    const sourceName =
+      committed ??
+      canonicalSourceName(
+        entry.sourceRepo,
+        namesByKey.get(sourceGroupKey(snapshot, entry)) ?? [],
+        snapshot,
+        tagFor(snapshot, entry),
+      )
     if (sourceName === entry.sourceName) return entry
     changed = true
     return { ...entry, sourceName }
   })
   return changed ? next : draft
+}
+
+/** The name already committed for this app, when the draft still uses that repository. */
+function committedSourceName(snapshot: RemoteSnapshot, entry: DraftEntry): string | null {
+  if (!entry.sourceRepo) return null
+  const want = normalizeRepo(entry.sourceRepo)
+  const rows = snapshot.patchList.filter((row) => row.app_name === entry.appName && row.source)
+  for (const row of rows) {
+    if (row.source !== entry.sourceName) continue
+    const parsed = repoFromSource(snapshot.sources[row.source])
+    if (parsed && normalizeRepo(parsed.repo) === want) return row.source
+  }
+  for (const row of rows) {
+    const parsed = repoFromSource(snapshot.sources[row.source])
+    if (parsed && normalizeRepo(parsed.repo) === want) return row.source
+  }
+  return null
+}
+
+function tagFor(snapshot: RemoteSnapshot | null, entry: DraftEntry): string {
+  if (!snapshot || !entry.sourceRepo) return 'latest'
+  const parsed = repoFromSource(snapshot.sources[entry.sourceName])
+  if (parsed && normalizeRepo(parsed.repo) === normalizeRepo(entry.sourceRepo)) return parsed.tag
+  return 'latest'
+}
+
+function sourceGroupKey(snapshot: RemoteSnapshot | null, entry: DraftEntry): string {
+  return `${normalizeRepo(entry.sourceRepo ?? '')}\0${tagFor(snapshot, entry)}`
 }
 
 function normalizeRepo(repo: string): string {
