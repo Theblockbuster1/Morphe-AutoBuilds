@@ -69,21 +69,28 @@ export function isBuiltIn(bundleMatch: BundleMatch): boolean {
  * `owner/repo` from whatever the index carried.
  *
  * Most entries are already bare, but a few publish a full URL, and one or two
- * carry a `.git` suffix. Morphe's deep link only accepts `owner/repo`.
+ * carry a `.git` suffix. GitHub stays `owner/repo`. Codeberg and GitLab keep a
+ * full URL so the deep link uses `codeberg=` or `gitlab=` rather than `github=`.
  */
 function normaliseRepo(raw: string): string | null {
   if (!raw) return null;
   const cleaned = raw
     .trim()
-    .replace(/^https?:\/\/(www\.)?(github|gitlab)\.com\//i, '')
     .replace(/\.git$/i, '')
     .replace(/^\/+|\/+$/g, '');
-
-  // Must look like owner/repo and nothing longer — a nested path is not a
-  // repository Morphe can add.
-  const parts = cleaned.split('/');
-  if (parts.length !== 2 || parts.some((p) => p.length === 0)) return null;
-  return cleaned;
+  const lower = cleaned.toLowerCase();
+  const codeberg = lower.includes('codeberg.org');
+  const gitlab = lower.includes('gitlab.com');
+  const path = cleaned
+    .replace(/^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/^(?:github\.com|gitlab\.com|codeberg\.org)\//i, '');
+  const parts = path.split('/').filter((part) => part.length > 0);
+  // GitLab projects can be group/subgroup/repo. GitHub and Codeberg are owner/repo.
+  if (parts.length < 2 || (!gitlab && parts.length !== 2)) return null;
+  const slug = parts.join('/');
+  if (codeberg) return `https://codeberg.org/${slug}`;
+  if (gitlab) return `https://gitlab.com/${slug}`;
+  return slug;
 }
 
 /**

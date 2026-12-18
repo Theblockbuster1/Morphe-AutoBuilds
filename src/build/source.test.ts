@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BundleEntry } from '@/registry/schema'
 import type { DraftEntry, RemoteSnapshot } from './model'
-import { sourceIdentity } from './source'
+import { hostFor, sourceIdentity } from './source'
 
 function entry(packageName: string, sourceName: string, sourceRepo: string): DraftEntry {
   return {
@@ -47,6 +47,26 @@ describe('sourceIdentity', () => {
     } as unknown as RemoteSnapshot
     const bundle = { repo: 'https://github.com/crimera/piko', sourceId: 'custom:crimera/piko', name: 'crimera/piko' } as BundleEntry
     expect(sourceIdentity(bundle, snapshot, [], 'com.twitter.android').sourceName).toBe('piko')
+  })
+
+  it('reads the host from the repository URL', () => {
+    expect(hostFor('https://codeberg.org/hoodles/morphe-patches')).toBe('codeberg')
+    expect(hostFor('codeberg.org/hoodles/morphe-patches')).toBe('codeberg')
+    expect(hostFor('https://gitlab.com/group/repo')).toBe('gitlab')
+    expect(hostFor('https://github.com/acme/codeberg-patches')).toBe('github')
+    expect(hostFor('acme/codeberg-patches')).toBe('github')
+  })
+
+  it('keeps a Codeberg repository on Codeberg when naming the source file', () => {
+    const bundle = {
+      repo: 'https://codeberg.org/hoodles/morphe-patches',
+      sourceId: 'community',
+      name: 'Hoodles',
+    } as BundleEntry
+    expect(sourceIdentity(bundle, null, [], 'com.example.app')).toMatchObject({
+      sourceRepo: 'hoodles/morphe-patches',
+      sourceHost: 'codeberg',
+    })
   })
 
   it('numbers a different repository that would otherwise slug the same way', () => {

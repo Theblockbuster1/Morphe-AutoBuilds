@@ -55,6 +55,18 @@ export function getLastModified(response: HttpResponse): string | null {
   return headerValue(response.headers, 'last-modified');
 }
 
+/**
+ * Codeberg raw files do not send `Access-Control-Allow-Origin`, so the browser
+ * preview cannot fetch them directly. The dev server proxies that host. A
+ * device uses Capacitor's native client, which is not subject to CORS.
+ */
+function browserUrl(url: string): string {
+  if (!import.meta.env.DEV || Capacitor.isNativePlatform()) return url;
+  const from = 'https://codeberg.org';
+  if (url.startsWith(from)) return `/proxy/codeberg${url.slice(from.length)}`;
+  return url;
+}
+
 export async function httpGet(options: HttpRequestOptions): Promise<HttpResponse> {
   const started = performance.now();
   const isNative = Capacitor.isNativePlatform();
@@ -104,7 +116,7 @@ export async function httpGet(options: HttpRequestOptions): Promise<HttpResponse
   options.signal?.addEventListener('abort', () => controller.abort(), { once: true });
 
   try {
-    const response = await fetch(options.url, {
+    const response = await fetch(browserUrl(options.url), {
       method: 'GET',
       // `no-cache` revalidates rather than reusing a stale HTTP cache entry.
       cache: 'no-cache',

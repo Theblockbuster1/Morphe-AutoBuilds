@@ -27,10 +27,59 @@ export const OFFICIAL_REPO = 'MorpheApp/morphe-patches';
 
 /** Morphe Manager's own landing page for a repository deep link. */
 export function addSourceDeepLink(repo: string): string {
-  const [host, path] = repo.includes('gitlab.com')
-    ? ['gitlab', repo.replace(/^https?:\/\/gitlab\.com\//, '')]
-    : ['github', repo.replace(/^https?:\/\/(www\.)?github\.com\//, '')];
+  const host = repositoryHost(repo);
+  const path = repo
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/^(?:github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
   return `https://morphe.software/add-source?${host}=${encodeURIComponent(path)}`;
+}
+
+const HOST_ORIGIN: Record<'codeberg' | 'gitlab', string> = {
+  codeberg: 'https://codeberg.org',
+  gitlab: 'https://gitlab.com',
+};
+
+/**
+ * Keep the host on a repository that is not GitHub.
+ *
+ * The community index stores `owner/repo` plus a separate `source` of
+ * `github`, `gitlab` or `codeberg`. AutoBuilds tells those apart only by the
+ * string it is given, so a Codeberg or GitLab repository has to carry its URL.
+ */
+export function canonicalRepo(host: string | null | undefined, repo: string): string {
+  const clean = repo.trim().replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+  if (!clean || /^https?:\/\//i.test(clean)) return clean;
+  const origin = HOST_ORIGIN[repositoryHost(host ?? '') as 'codeberg' | 'gitlab'];
+  if (!origin) return clean;
+  const bare = origin.slice('https://'.length);
+  if (clean.toLowerCase().startsWith(`${bare}/`)) return `https://${clean}`;
+  return `${origin}/${clean}`;
+}
+
+/** True when two inputs name the same repository on the same host. */
+export function sameRepository(a: string, b: string): boolean {
+  return repositoryKey(a) === repositoryKey(b);
+}
+
+function repositoryHost(repo: string): 'github' | 'codeberg' | 'gitlab' {
+  const lower = repo.trim().toLowerCase();
+  if (/(?:^|\/\/|@)(?:www\.)?codeberg\.org\//.test(lower) || lower === 'codeberg') return 'codeberg';
+  if (/(?:^|\/\/|@)(?:www\.)?gitlab\.com\//.test(lower) || lower === 'gitlab') return 'gitlab';
+  return 'github';
+}
+
+function repositoryKey(repo: string): string {
+  const path = repo
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/^(?:github\.com|gitlab\.com|codeberg\.org)\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase();
+  return `${repositoryHost(repo)}:${path}`;
 }
 
 export function defaultSources(now = Date.now()): PatchSource[] {
@@ -85,7 +134,8 @@ const REPO_PATTERN = /^[\w.-]+\/[\w.-]+$/;
  * in one app should not have to translate it for the other:
  *
  *   github.com/owner/repo            gitlab.com/owner/repo
- *   owner/repo                       https://example.com/patches-bundle.json
+ *   codeberg.org/owner/repo          owner/repo
+ *   https://example.com/patches-bundle.json
  */
 export function resolveInput(input: string): ResolvedInput {
   const raw = input.trim();
@@ -93,28 +143,29 @@ export function resolveInput(input: string): ResolvedInput {
     return { kind: 'custom', repo: null, candidates: [], displayName: '', error: 'Enter a repository or bundle URL.' };
   }
 
-  // A direct link to an index or bundle manifest.
+  const known = matchHostRepo(raw);
+
+  // A direct link to an index or bundle manifest. A Codeberg, GitLab or GitHub
+  // file still names its repository, so the auto-build source keeps that host.
+  if (/^https?:\/\//i.test(raw) && /\.json(\?.*)?$/i.test(raw)) {
+    const file = raw.split('/').pop()?.split('?')[0] ?? raw;
+    return {
+      kind: 'custom',
+      repo: known ? canonicalRepo(known.host, known.repo) : null,
+      candidates: [raw],
+      displayName: known?.repo ?? file,
+    };
+  }
+
+  if (known) return fromRepo(known.repo, known.host);
+
   if (/^https?:\/\//i.test(raw)) {
-    if (/\.json(\?.*)?$/i.test(raw)) {
-      return {
-        kind: 'custom',
-        repo: null,
-        candidates: [raw],
-        displayName: raw.split('/').slice(-1)[0] ?? raw,
-      };
-    }
-
-    const github = raw.match(/github\.com\/([\w.-]+\/[\w.-]+)/i);
-    if (github) return fromRepo(github[1], 'github');
-    const gitlab = raw.match(/gitlab\.com\/([\w.-]+\/[\w.-]+)/i);
-    if (gitlab) return fromRepo(gitlab[1], 'gitlab');
-
     return {
       kind: 'custom',
       repo: null,
       candidates: [],
       displayName: raw,
-      error: 'Only GitHub/GitLab repositories or a direct .json URL can be added.',
+      error: 'Only GitHub, GitLab, or Codeberg repositories, or a direct .json URL, can be added.',
     };
   }
 
@@ -125,16 +176,50 @@ export function resolveInput(input: string): ResolvedInput {
     repo: null,
     candidates: [],
     displayName: raw,
-    error: 'Not a repository. Use "owner/repo", a GitHub/GitLab URL, or a .json link.',
+    error: 'Not a repository. Use "owner/repo", a GitHub, GitLab, or Codeberg URL, or a .json link.',
   };
 }
 
-function fromRepo(repo: string, host: 'github' | 'gitlab'): ResolvedInput {
-  const clean = repo.replace(/\.git$/, '');
+function matchHostRepo(input: string): { host: 'github' | 'gitlab' | 'codeberg'; repo: string } | null {
+  const codeberg = input.match(/(?:^|\/\/|@)(?:www\.)?codeberg\.org\/([\w.-]+\/[\w.-]+)/i);
+  if (codeberg) return { host: 'codeberg', repo: codeberg[1].replace(/\.git$/i, '') };
+  const gitlab = gitlabRepo(input);
+  if (gitlab) return { host: 'gitlab', repo: gitlab };
+  const github = input.match(/(?:^|\/\/|@)(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)/i);
+  if (github) return { host: 'github', repo: github[1].replace(/\.git$/i, '') };
+  return null;
+}
+
+/** GitLab projects can be `group/subgroup/repo`. The pages after `/-/` are not part of the name. */
+function gitlabRepo(input: string): string | null {
+  const match = input.match(/(?:^|\/\/|@)(?:www\.)?gitlab\.com\/([^?#]+)/i);
+  if (!match) return null;
+  const parts = match[1].replace(/\.git$/i, '').split('/').filter(Boolean);
+  const stop = parts.findIndex((part) => part === '-' || part === 'raw');
+  const repo = (stop === -1 ? parts : parts.slice(0, stop)).join('/');
+  return repo.includes('/') ? repo : null;
+}
+
+function fromRepo(repo: string, host: 'github' | 'gitlab' | 'codeberg'): ResolvedInput {
+  const clean = repo.replace(/\.git$/i, '');
+  if (host === 'codeberg') {
+    return {
+      kind: 'custom',
+      repo: canonicalRepo('codeberg', clean),
+      candidates: [
+        `https://codeberg.org/${clean}/raw/branch/main/patches-list.json`,
+        `https://codeberg.org/${clean}/raw/branch/main/patches-bundle.json`,
+        `https://codeberg.org/${clean}/raw/branch/master/patches-list.json`,
+        `https://codeberg.org/${clean}/raw/branch/master/patches-bundle.json`,
+        `https://codeberg.org/api/v1/repos/${clean}/releases/latest`,
+      ],
+      displayName: clean,
+    };
+  }
   if (host === 'gitlab') {
     return {
       kind: 'custom',
-      repo: clean,
+      repo: canonicalRepo('gitlab', clean),
       candidates: [
         `https://gitlab.com/${clean}/-/raw/main/patches-list.json`,
         `https://gitlab.com/${clean}/-/raw/main/patches-bundle.json`,

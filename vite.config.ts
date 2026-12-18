@@ -92,6 +92,11 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/proxy\/gitlab/, ''),
         },
+        '/proxy/codeberg': {
+          target: 'https://codeberg.org',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/proxy\/codeberg/, ''),
+        },
       },
     },
   };

@@ -291,9 +291,9 @@ export function SourcesScreen() {
 
       <div className="mt-4 px-4">
         <p className="md-body-small text-on-surface-variant">
-          Repositories are fetched from raw.githubusercontent.com and the community index from
-          morphe-patches.software. A repository needs a patches-list.json or patches-bundle.json at
-          its root.
+          GitHub repositories are fetched from raw.githubusercontent.com, Codeberg repositories
+          from codeberg.org, and the community index from morphe-patches.software. A repository
+          needs a patches-list.json or patches-bundle.json at its root.
         </p>
       </div>
 
@@ -453,7 +453,7 @@ function AddSourceSheet({
           helper={
             resolved && !resolved.error
               ? `Will try: ${resolved.candidates[0]}`
-              : 'GitHub or GitLab repository, or a direct link to a patch index.'
+              : 'GitHub, GitLab, or Codeberg repository, or a direct link to a patch index.'
           }
           onChange={(event) => {
             setValue(event.target.value);

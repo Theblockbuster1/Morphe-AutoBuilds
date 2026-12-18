@@ -11,9 +11,9 @@ export function cleanRepo(repo: string): string {
 }
 
 export function hostFor(repo: string): Host {
-  const lower = repo.toLowerCase()
-  if (lower.includes('codeberg')) return 'codeberg'
-  if (lower.includes('gitlab')) return 'gitlab'
+  const lower = repo.trim().toLowerCase()
+  if (/(?:^|\/\/|@)(?:www\.)?codeberg\.org\//.test(lower)) return 'codeberg'
+  if (/(?:^|\/\/|@)(?:www\.)?gitlab\.com\//.test(lower)) return 'gitlab'
   return 'github'
 }
 
