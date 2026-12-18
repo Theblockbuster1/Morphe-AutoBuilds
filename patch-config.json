@@ -21,18 +21,6 @@
       "source": "hushgram"
     },
     {
-      "app_name": "soundcloud",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "prime-video",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "proton-vpn",
-      "source": "Hoo"
-    },
-    {
       "app_name": "x-new",
       "source": "piko",
       "build_name": "x-twitter"
@@ -44,6 +32,18 @@
     {
       "app_name": "linkedin",
       "source": "fakh-patches"
+    },
+    {
+      "app_name": "soundcloud",
+      "source": "morphe-patches"
+    },
+    {
+      "app_name": "prime-video",
+      "source": "morphe-patches"
+    },
+    {
+      "app_name": "proton-vpn",
+      "source": "morphe-patches"
     }
   ]
 }

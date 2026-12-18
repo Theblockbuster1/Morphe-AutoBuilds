@@ -35,27 +35,6 @@
     ]
   },
   {
-    "app_name": "soundcloud",
-    "source": "Hoo",
-    "arches": [
-      "arm64-v8a"
-    ]
-  },
-  {
-    "app_name": "prime-video",
-    "source": "Hoo",
-    "arches": [
-      "arm64-v8a"
-    ]
-  },
-  {
-    "app_name": "proton-vpn",
-    "source": "Hoo",
-    "arches": [
-      "arm64-v8a"
-    ]
-  },
-  {
     "app_name": "x-new",
     "source": "piko",
     "arches": [
@@ -72,6 +51,27 @@
   {
     "app_name": "linkedin",
     "source": "fakh-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "soundcloud",
+    "source": "morphe-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "prime-video",
+    "source": "morphe-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "proton-vpn",
+    "source": "morphe-patches",
     "arches": [
       "arm64-v8a"
     ]
