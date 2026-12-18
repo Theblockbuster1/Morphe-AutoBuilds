@@ -17,12 +17,6 @@ PatchIt scans the apps on your Android device and shows which of them the
 [Morphe](https://github.com/MorpheApp/morphe-patcher) patch ecosystem can actually
 patch — then hands the covering patch sources to Morphe Manager. 
 
-<p align="center">
-  <img src="docs/screenshot-apps.webp" alt="PatchIt listing patchable apps with a verdict and patch count for each" width="45%">
-  &nbsp;
-  <img src="docs/screenshot-sources.webp" alt="Patch sources screen showing bundle, patch and app counts per source" width="45%">
-</p>
-
 ---
 
 ## Features
