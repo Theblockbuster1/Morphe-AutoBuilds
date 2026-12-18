@@ -277,43 +277,37 @@ export function draftFromSnapshot(snapshot: RemoteSnapshot): DraftEntry[] {
 }
 
 export function planCommit(snapshot: RemoteSnapshot, draft: DraftEntry[]): FileChange[] {
+  // Compare against the draft a fresh load would build. Re-rendering every file
+  // marks untouched patch files, spacing, and unmatched arch rows as edits.
+  const baseline = draftFromSnapshot(snapshot)
+  const baseByKey = new Map(baseline.map((entry) => [entryKey(entry.appName, entry.sourceName), entry]))
+  const draftKeys = new Set(draft.map((entry) => entryKey(entry.appName, entry.sourceName)))
   const changes: FileChange[] = []
-  const patchList = renderPatchConfig(
-    draft.map((entry) => ({
-      app_name: entry.appName,
-      source: entry.sourceName,
-      build_name: entry.buildName,
-      extra: snapshot.patchList.find((item) => item.app_name === entry.appName && item.source === entry.sourceName)?.extra ?? {},
-    })),
-  )
-  if (!sameJson(patchList, renderPatchConfig(snapshot.patchList))) {
+
+  const patchList = renderPatchConfig(patchEntries(snapshot, draft))
+  if (!sameJson(patchList, renderPatchConfig(patchEntries(snapshot, baseline)))) {
     changes.push({ path: 'patch-config.json', content: patchList })
   }
 
-  const archList = renderArchConfig(
-    draft.map((entry) => ({
-      app_name: entry.appName,
-      source: entry.sourceName,
-      arches: entry.arches.length ? entry.arches : ['arm64-v8a'],
-      extra:
-        snapshot.archList.find((item) => item.app_name === entry.appName && item.source === entry.sourceName)?.extra ?? {},
-    })),
-  )
-  if (!sameJson(archList, renderArchConfig(snapshot.archList))) {
-    changes.push({ path: 'arch-config.json', content: archList })
+  const archList = applyArchEdits(snapshot, draft, baseline, baseByKey, draftKeys)
+  const renderedArch = renderArchConfig(archList)
+  if (!sameJson(renderedArch, renderArchConfig(snapshot.archList))) {
+    changes.push({ path: 'arch-config.json', content: renderedArch })
   }
 
-  const keepPatches = new Set<string>()
   for (const entry of draft) {
     const path = `patches/${entry.appName}-${entry.sourceName}.txt`
-    keepPatches.add(path)
-    const content = renderPatchFile(entry.overrides)
-    const previous = snapshot.patchText[path]
-    if (content == null) {
-      if (previous != null) changes.push({ path, content: null })
-      continue
+    const previousEntry = baseByKey.get(entryKey(entry.appName, entry.sourceName))
+    const overridesChanged = previousEntry == null || !sameOverrides(entry.overrides, previousEntry.overrides)
+    if (overridesChanged) {
+      const content = renderPatchFile(entry.overrides)
+      const previous = snapshot.patchText[path]
+      if (content == null) {
+        if (previous != null) changes.push({ path, content: null })
+      } else if ((previous ?? '').trim() !== content.trim()) {
+        changes.push({ path, content })
+      }
     }
-    if ((previous ?? '').trim() !== content.trim()) changes.push({ path, content })
 
     if (!snapshot.sources[entry.sourceName] && entry.sourceRepo) {
       const sourcePath = `sources/${entry.sourceName}.json`
@@ -330,10 +324,63 @@ export function planCommit(snapshot: RemoteSnapshot, draft: DraftEntry[]): FileC
     }
   }
 
-  for (const path of Object.keys(snapshot.patchText)) {
-    if (!keepPatches.has(path)) changes.push({ path, content: null })
+  for (const entry of baseline) {
+    if (draftKeys.has(entryKey(entry.appName, entry.sourceName))) continue
+    const path = `patches/${entry.appName}-${entry.sourceName}.txt`
+    if (snapshot.patchText[path] != null) changes.push({ path, content: null })
   }
   return changes
+}
+
+function patchEntries(snapshot: RemoteSnapshot, draft: DraftEntry[]): PatchListEntry[] {
+  return draft.map((entry) => ({
+    app_name: entry.appName,
+    source: entry.sourceName,
+    build_name: entry.buildName,
+    extra: snapshot.patchList.find((item) => item.app_name === entry.appName && item.source === entry.sourceName)?.extra ?? {},
+  }))
+}
+
+/** Arch rows the draft did not edit stay in the file, including a source name that does not match the patch list. */
+function applyArchEdits(
+  snapshot: RemoteSnapshot,
+  draft: DraftEntry[],
+  baseline: DraftEntry[],
+  baseByKey: Map<string, DraftEntry>,
+  draftKeys: Set<string>,
+): ArchEntry[] {
+  const next = snapshot.archList.map((row) => ({ ...row, arches: [...row.arches], extra: { ...row.extra } }))
+  for (const entry of draft) {
+    const previous = baseByKey.get(entryKey(entry.appName, entry.sourceName))
+    const arches = effectiveArches(entry.arches)
+    if (previous && sameArches(arches, effectiveArches(previous.arches))) continue
+    const index = next.findIndex((row) => row.app_name === entry.appName && row.source === entry.sourceName)
+    if (index >= 0) next[index] = { ...next[index], arches }
+    else next.push({ app_name: entry.appName, source: entry.sourceName, arches, extra: {} })
+  }
+  for (const entry of baseline) {
+    const key = entryKey(entry.appName, entry.sourceName)
+    if (draftKeys.has(key)) continue
+    const index = next.findIndex((row) => row.app_name === entry.appName && row.source === entry.sourceName)
+    if (index >= 0) next.splice(index, 1)
+  }
+  return next
+}
+
+function entryKey(appName: string, source: string): string {
+  return `${appName}\0${source}`
+}
+
+function effectiveArches(arches: Arch[]): Arch[] {
+  return arches.length ? arches : ['arm64-v8a']
+}
+
+function sameArches(left: Arch[], right: Arch[]): boolean {
+  return left.length === right.length && left.every((arch, index) => arch === right[index])
+}
+
+function sameOverrides(left: PatchOverride[], right: PatchOverride[]): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
 }
 
 export function preferAppFile<T extends { mirror: string; appName: string }>(files: T[]): T | null {
