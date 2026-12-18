@@ -17,8 +17,11 @@ import {
   githubClientId,
   grantFromAccessToken,
   grantNeedsRefresh,
+  isRepoNotFound,
   listRepos,
+  lookupRepo,
   parseStoredGrant,
+  repositoryCatalogOpen,
   pollDeviceFlow,
   readRepo,
   refreshGithubGrant,
@@ -68,6 +71,12 @@ interface SessionValue {
   profile: Profile | null
   repo: string | null
   repos: RepoChoice[]
+  /** Saved repository could not be opened, so the account list is showing. */
+  missingRepo: string | null
+  /** Full repository list and Fork. Closed while a chosen repository is open. */
+  catalogOpen: boolean
+  /** Sign-in is still deciding which repository to open. */
+  resolving: boolean
   snapshot: RemoteSnapshot | null
   draft: DraftEntry[]
   clientId: string
@@ -78,7 +87,7 @@ interface SessionValue {
   beginDeviceFlow: (clientId: string) => Promise<DeviceStart>
   finishDeviceFlow: (clientId: string, start: DeviceStart, signal: AbortSignal) => Promise<void>
   signOut: () => Promise<void>
-  refreshRepos: () => Promise<void>
+  browseRepos: () => Promise<void>
   selectRepo: (fullName: string) => Promise<void>
   forkRepo: () => Promise<void>
   saveEntry: (entry: DraftEntry) => void
@@ -116,6 +125,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [repo, setRepo] = useState<string | null>(null)
   const [repos, setRepos] = useState<RepoChoice[]>([])
+  const [missingRepo, setMissingRepo] = useState<string | null>(null)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [resolving, setResolving] = useState(false)
   const [snapshot, setSnapshot] = useState<RemoteSnapshot | null>(null)
   const [draft, setDraft] = useState<DraftEntry[]>([])
   const [clientId, setClientIdState] = useState(() => {
@@ -188,7 +200,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const next = await readRepo(activeToken, fullName, (done, total) => {
         if (generation !== repoLoad.current) return
         if (done === 0 || done === total || done % 20 === 0) {
-          setBusy(total > 0 ? `Reading repository ${done} of ${total}` : 'Reading repository')
+          setBusy(total > 0 ? `Reading files ${done} of ${total}` : 'Reading repository')
         }
       })
       if (generation !== repoLoad.current) return
@@ -205,6 +217,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setProfile(null)
     setRepo(null)
     setRepos([])
+    setMissingRepo(null)
+    setCatalogOpen(false)
+    setResolving(false)
     setSnapshot(null)
     try {
       localStorage.removeItem(REPO_KEY)
@@ -259,16 +274,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return null
         }
       })()
-      const choices = await listRepos(grant.accessToken, nextProfile.login)
-      setRepos(choices)
-      const preferred =
-        (saved && choices.find((item) => item.fullName === saved)?.fullName) ||
-        choices.find((item) => item.fullName.endsWith('/Morphe-AutoBuilds'))?.fullName ||
-        null
-      if (preferred) await loadRepo(grant.accessToken, preferred)
-      else {
-        setSnapshot(null)
-        setRepo(null)
+      setResolving(true)
+      setCatalogOpen(false)
+      try {
+        if (saved) {
+          setBusy('Opening repository')
+          const found = await lookupRepo(grant.accessToken, saved)
+          if (found) {
+            setMissingRepo(null)
+            setRepos([found])
+            setCatalogOpen(repositoryCatalogOpen({ savedRepo: saved, savedRepoFound: true, requested: false }))
+            await loadRepo(grant.accessToken, found.fullName)
+            return
+          }
+          setMissingRepo(saved)
+          setRepo(null)
+          setSnapshot(null)
+        } else {
+          setMissingRepo(null)
+        }
+        setBusy('Loading repositories')
+        const choices = await listRepos(grant.accessToken, nextProfile.login)
+        setRepos(choices)
+        setCatalogOpen(repositoryCatalogOpen({ savedRepo: saved, savedRepoFound: false, requested: false }))
+        if (!saved) {
+          const preferred = choices.find((item) => item.fullName.endsWith('/Morphe-AutoBuilds'))?.fullName ?? null
+          if (preferred) await loadRepo(grant.accessToken, preferred)
+          else {
+            setSnapshot(null)
+            setRepo(null)
+          }
+        }
+      } finally {
+        setResolving(false)
       }
     },
     [loadRepo],
@@ -423,23 +461,55 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await clearGithub()
   }, [clearGithub])
 
-  const refreshRepos = useCallback(async () => {
+  const browseRepos = useCallback(async () => {
     if (!grantRef.current) return
-    setRepos(await listRepos(await ensureAccess(), profile?.login))
+    setCatalogOpen(true)
+    setError(null)
+    setBusy('Loading repositories')
+    try {
+      setRepos(await listRepos(await ensureAccess(), profile?.login))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load repositories')
+      throw cause
+    } finally {
+      setBusy(null)
+    }
   }, [ensureAccess, profile?.login])
 
   const selectRepo = useCallback(
     async (fullName: string) => {
       if (!grantRef.current) return
+      if (fullName === repo && snapshotRef.current?.fullName === fullName) {
+        setMissingRepo(null)
+        setCatalogOpen(false)
+        setError(null)
+        return
+      }
       setError(null)
       try {
         await loadRepo(await ensureAccess(), fullName)
+        setMissingRepo(null)
+        setCatalogOpen(false)
       } catch (cause) {
+        if (isRepoNotFound(cause)) {
+          setMissingRepo(fullName)
+          setCatalogOpen(true)
+          setError(null)
+          setBusy('Loading repositories')
+          try {
+            setRepos(await listRepos(await ensureAccess(), profile?.login))
+          } catch (listCause) {
+            setError(listCause instanceof Error ? listCause.message : 'Could not load repositories')
+          } finally {
+            setBusy(null)
+          }
+          return
+        }
         setError(cause instanceof Error ? cause.message : 'Could not read that repository')
         throw cause
       }
     },
-    [ensureAccess, loadRepo],
+    [ensureAccess, loadRepo, profile?.login, repo],
   )
 
   const forkRepo = useCallback(async () => {
@@ -450,7 +520,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const access = await ensureAccess()
       const fullName = await forkUpstream(access, profile.login)
       await loadRepo(access, fullName)
-      setRepos(await listRepos(access, profile.login))
+      setMissingRepo(null)
+      setCatalogOpen(false)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not fork the repository')
       throw cause
@@ -673,6 +744,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profile,
       repo,
       repos,
+      missingRepo,
+      catalogOpen,
+      resolving,
       snapshot,
       draft,
       clientId,
@@ -683,7 +757,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       beginDeviceFlow,
       finishDeviceFlow,
       signOut,
-      refreshRepos,
+      browseRepos,
       selectRepo,
       forkRepo,
       saveEntry,
@@ -711,6 +785,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profile,
       repo,
       repos,
+      missingRepo,
+      catalogOpen,
+      resolving,
       snapshot,
       draft,
       clientId,
@@ -721,7 +798,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       beginDeviceFlow,
       finishDeviceFlow,
       signOut,
-      refreshRepos,
+      browseRepos,
       selectRepo,
       forkRepo,
       saveEntry,

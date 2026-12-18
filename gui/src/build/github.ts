@@ -241,6 +241,40 @@ function repoChoice(repo: RepoPayload): RepoChoice {
   }
 }
 
+const REPO_NAME = /^[\w.-]+\/[\w.-]+$/
+
+export function isRepoFullName(value: string): boolean {
+  return REPO_NAME.test(value)
+}
+
+/**
+ * The account-wide list and Fork stay hidden once a chosen repository is open.
+ * They show on their own when nothing is chosen, or the chosen repository
+ * cannot be found, and whenever the user asks to pick a different one.
+ */
+export function repositoryCatalogOpen(input: {
+  savedRepo: string | null
+  savedRepoFound: boolean
+  requested: boolean
+}): boolean {
+  if (input.requested) return true
+  if (!input.savedRepo || !input.savedRepoFound) return true
+  return false
+}
+
+export function isRepoNotFound(error: unknown): boolean {
+  return error instanceof Error && /^404\b/.test(error.message)
+}
+
+/** One repository. 404 is a missing repository; other failures still throw. */
+export async function lookupRepo(token: string, fullName: string): Promise<RepoChoice | null> {
+  if (!isRepoFullName(fullName)) return null
+  const response = await request(`https://api.github.com/repos/${fullName}`, { headers: ghHeaders(token) })
+  if (response.status === 404) return null
+  if (response.status !== 200) throw new Error(githubFailure(response.status, response.text))
+  return repoChoice(JSON.parse(response.text) as RepoPayload)
+}
+
 /** Morphe repositories first. The API order otherwise stays, which is recently updated. */
 export function visibleRepos(repos: RepoChoice[], query: string): RepoChoice[] {
   const needle = query.trim().toLowerCase()
@@ -553,6 +587,17 @@ function parseOauthBody(text: string): OauthTokenBody {
   } catch {
     throw new Error('GitHub returned an unreadable token response')
   }
+}
+
+function githubFailure(status: number, text: string): string {
+  try {
+    const body = JSON.parse(text) as { message?: unknown }
+    if (typeof body.message === 'string' && body.message.trim()) return `${status} ${body.message.trim()}`
+  } catch {
+    // Response was not JSON.
+  }
+  const trimmed = text.replace(/\s+/g, ' ').trim()
+  return trimmed ? `${status} ${trimmed.slice(0, 180)}` : `Request failed (${status})`
 }
 
 function ghHeaders(token: string): Record<string, string> {

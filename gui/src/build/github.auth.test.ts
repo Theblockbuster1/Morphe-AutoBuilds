@@ -6,9 +6,11 @@ import {
   grantFromAccessToken,
   grantFromOauthBody,
   grantNeedsRefresh,
+  isRepoNotFound,
   parseStoredGrant,
   refreshRequestBody,
   refreshTokenExpired,
+  repositoryCatalogOpen,
   serializeGrant,
   visibleRepos,
   type RepoChoice,
@@ -96,5 +98,28 @@ describe('repository picker', () => {
     expect(visibleRepos([repo('ada/notes'), repo('ada/Morphe-AutoBuilds')], 'notes').map((item) => item.fullName)).toEqual([
       'ada/notes',
     ])
+  })
+})
+
+describe('repository catalog', () => {
+  it('stays closed when the chosen repository is open', () => {
+    expect(repositoryCatalogOpen({ savedRepo: 'ada/Morphe-AutoBuilds', savedRepoFound: true, requested: false })).toBe(false)
+  })
+
+  it('opens when a repository has not been chosen', () => {
+    expect(repositoryCatalogOpen({ savedRepo: null, savedRepoFound: false, requested: false })).toBe(true)
+  })
+
+  it('opens when the chosen repository was not found', () => {
+    expect(repositoryCatalogOpen({ savedRepo: 'ada/missing', savedRepoFound: false, requested: false })).toBe(true)
+  })
+
+  it('opens when the user asks to choose a repository', () => {
+    expect(repositoryCatalogOpen({ savedRepo: 'ada/Morphe-AutoBuilds', savedRepoFound: true, requested: true })).toBe(true)
+  })
+
+  it('treats a GitHub 404 as a missing repository', () => {
+    expect(isRepoNotFound(new Error('404 Not Found'))).toBe(true)
+    expect(isRepoNotFound(new Error('403 Must have admin rights'))).toBe(false)
   })
 })
