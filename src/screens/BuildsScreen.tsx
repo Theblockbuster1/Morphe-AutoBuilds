@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { buildListTitle, overrideSummary, parseGitlabProject } from '@/build/config'
 import { loadGitlabReleases, type GitlabRelease } from '@/build/gitlab'
 import { useSession } from '@/build/session'
@@ -14,6 +14,8 @@ export function BuildsScreen() {
   const { openApp } = useNavigation()
   const { show } = useSnackbar()
   const [confirm, setConfirm] = useState(false)
+  const [pushing, setPushing] = useState(false)
+  const pushingRef = useRef(false)
   const [force, setForce] = useState(false)
   const [manual, setManual] = useState<DraftEntry | null>(null)
   const [version, setVersion] = useState('')
@@ -34,12 +36,20 @@ export function BuildsScreen() {
   }, [session.draft])
 
   const push = async () => {
+    // The commit takes a few seconds and the button does not change until React
+    // paints, so a second tap in that gap has to be ignored here.
+    if (pushingRef.current) return
+    pushingRef.current = true
+    setPushing(true)
     try {
       await session.push('Update auto-build configuration')
       setConfirm(false)
       show({ message: 'Pushed to the default branch.' })
     } catch (error) {
       show({ message: error instanceof Error ? error.message : 'The commit failed.' })
+    } finally {
+      pushingRef.current = false
+      setPushing(false)
     }
   }
 
@@ -87,8 +97,14 @@ export function BuildsScreen() {
         </Card>
       )}
       <div className="mx-4 mt-3">
-        <Button fullWidth icon="send" disabled={!session.repo || changes.length === 0 || Boolean(session.busy)} onClick={() => setConfirm(true)}>
-          Push configuration
+        <Button
+          fullWidth
+          icon="send"
+          loading={pushing}
+          disabled={!session.repo || changes.length === 0 || Boolean(session.busy) || pushing}
+          onClick={() => setConfirm(true)}
+        >
+          {pushing ? 'Pushing…' : 'Push configuration'}
         </Button>
         <p className="md-body-small mt-2 text-on-surface-variant">
           {!session.repo
@@ -232,10 +248,12 @@ export function BuildsScreen() {
         )}
       </div>
 
-      <BottomSheet open={confirm} onClose={() => setConfirm(false)} title="Push configuration">
+      <BottomSheet open={confirm} locked={pushing} onClose={() => setConfirm(false)} title="Push configuration">
         <div className="px-6 pb-6">
           <p className="md-body-medium text-on-surface-variant">
-            {`One commit on ${session.snapshot?.branch ?? 'the default branch'} of ${session.repo}.`}
+            {pushing
+              ? `Pushing one commit to ${session.snapshot?.branch ?? 'the default branch'} of ${session.repo}.`
+              : `One commit on ${session.snapshot?.branch ?? 'the default branch'} of ${session.repo}.`}
           </p>
           <ul className="md-body-small mt-3 list-disc pl-5 text-on-surface">
             {changes.map((change) => (
@@ -243,11 +261,11 @@ export function BuildsScreen() {
             ))}
           </ul>
           <div className="mt-6 flex justify-end gap-2">
-            <Button variant="text" onClick={() => setConfirm(false)}>
+            <Button variant="text" disabled={pushing} onClick={() => setConfirm(false)}>
               Cancel
             </Button>
-            <Button icon="send" onClick={() => void push()}>
-              Push
+            <Button icon="send" loading={pushing} onClick={() => void push()}>
+              {pushing ? 'Pushing…' : 'Push'}
             </Button>
           </div>
         </div>

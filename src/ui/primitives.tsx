@@ -750,15 +750,25 @@ export function BottomSheet({
   title,
   children,
   fullHeight = false,
+  locked = false,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
   fullHeight?: boolean;
+  /** Ignore scrim, back, and drag dismiss. A drag in progress snaps back. */
+  locked?: boolean;
 }) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+
+  const requestClose = useCallback(() => {
+    if (lockedRef.current) return;
+    onClose();
+  }, [onClose]);
 
   /**
    * Drag state lives in a ref, not state.
@@ -770,7 +780,7 @@ export function BottomSheet({
   const dragRef = useRef<{ pointerId: number; startY: number; active: boolean } | null>(null);
   const offsetRef = useRef(0);
 
-  useDismissableLayer(open, onClose);
+  useDismissableLayer(open, requestClose);
 
   /**
    * Entrance and drag share `transform`, which is the whole reason this is a
@@ -814,11 +824,11 @@ export function BottomSheet({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') requestClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, requestClose]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (dragRef.current) return;
@@ -871,15 +881,15 @@ export function BottomSheet({
 
     // Distance only; no velocity term. A flick that travels 30px and stops is a
     // hesitation, not a dismissal, and firing on it loses people's place.
-    if (travelled > Math.min(140, height * 0.25)) {
+    if (!lockedRef.current && travelled > Math.min(140, height * 0.25)) {
       offsetRef.current = height;
       apply(height, true);
-      window.setTimeout(onClose, 180);
+      window.setTimeout(requestClose, 180);
     } else {
       offsetRef.current = 0;
       apply(0, true);
     }
-  }, [apply, onClose]);
+  }, [apply, requestClose]);
 
   const endDrag = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -953,7 +963,7 @@ export function BottomSheet({
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col justify-end">
-      <div className="absolute inset-0 bg-scrim/50" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-scrim/50" onClick={requestClose} aria-hidden="true" />
       <div
         ref={sheetRef}
         className={cx(
