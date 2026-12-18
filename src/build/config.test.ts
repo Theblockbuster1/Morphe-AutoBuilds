@@ -6,11 +6,14 @@ import {
   packagesInAutoBuild,
   parseGitlabProject,
   parsePatchFile,
+  patchSelectionHighlight,
   planCommit,
+  pushedPatchOverrides,
   renderDownload,
   renderPatchFile,
   renderSource,
   rewriteGitlabProject,
+  selectionOverride,
 } from './config'
 import type { RemoteSnapshot } from './model'
 
@@ -32,6 +35,73 @@ describe('patch files', () => {
 
   it('omits the file when every patch stays on its default', () => {
     expect(renderPatchFile([])).toBeNull()
+  })
+})
+
+describe('patch selection highlights', () => {
+  const branding = { name: 'custom-branding', default: true, options: [] }
+  const spoof = {
+    name: 'Spoof app version',
+    default: true,
+    options: [{ key: 'versionName', defaultValue: '19.16.39' }],
+  }
+  const excluded = { name: 'custom-branding', included: false, options: {} }
+
+  it('leaves a patch on its default unmarked', () => {
+    expect(selectionOverride(branding, true, {})).toBeNull()
+    expect(patchSelectionHighlight(null, null)).toEqual({ changed: false, unpushed: false })
+  })
+
+  it('marks a departure from the default, and as unpushed when the repository has no override', () => {
+    const current = selectionOverride(branding, false, {})
+    expect(current).toEqual(excluded)
+    expect(patchSelectionHighlight(current, null)).toEqual({ changed: true, unpushed: true })
+  })
+
+  it('keeps a pushed customization changed, without the unpushed mark', () => {
+    const current = selectionOverride(branding, false, {})
+    expect(patchSelectionHighlight(current, excluded)).toEqual({ changed: true, unpushed: false })
+  })
+
+  it('marks a return to the default as unpushed when the repository still overrides it', () => {
+    expect(patchSelectionHighlight(null, excluded)).toEqual({ changed: false, unpushed: true })
+  })
+
+  it('treats an edited option as a change, including one that matches the repository', () => {
+    const current = selectionOverride(spoof, true, { versionName: '19.99.1' })
+    expect(current).toEqual({
+      name: 'Spoof app version',
+      included: true,
+      options: { versionName: '19.99.1' },
+    })
+    expect(patchSelectionHighlight(current, null)).toEqual({ changed: true, unpushed: true })
+    expect(patchSelectionHighlight(current, current)).toEqual({ changed: true, unpushed: false })
+    expect(selectionOverride(spoof, true, { versionName: '19.16.39' })).toBeNull()
+  })
+
+  it('reads the committed overrides for the package source', () => {
+    const snapshot: RemoteSnapshot = {
+      fullName: 'sample/Morphe-AutoBuilds',
+      branch: 'main',
+      isPrivate: false,
+      patchList: [{ app_name: 'youtube', source: 'morphe', extra: {} }],
+      archList: [],
+      sources: {
+        morphe: [{ name: 'morphe' }, { user: 'MorpheApp', repo: 'morphe-cli' }, { user: 'MorpheApp', repo: 'morphe-patches' }],
+      },
+      sourceText: {},
+      patchText: { 'patches/youtube-morphe.txt': '- custom-branding\n' },
+      appFiles: [{ path: 'apps/apkmirror/youtube.json', mirror: 'apkmirror', appName: 'youtube', packageName: 'com.google.android.youtube' }],
+      workflowYml: '',
+      workflowFiles: {},
+      workflows: [],
+      runs: [],
+    }
+    expect(pushedPatchOverrides(snapshot, 'com.google.android.youtube', 'https://github.com/MorpheApp/morphe-patches')).toEqual([
+      excluded,
+    ])
+    expect(pushedPatchOverrides(snapshot, 'com.discord', 'MorpheApp/morphe-patches')).toEqual([])
+    expect(pushedPatchOverrides(null, 'com.google.android.youtube', 'MorpheApp/morphe-patches')).toEqual([])
   })
 })
 
