@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import os
+import sys
 import time
 from sys import exit
 from pathlib import Path
@@ -14,6 +15,11 @@ from src import (
     release,
     downloader
 )
+
+_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+from record_build import apk_file_prefix
 
 def _should_retry_with_older_version(output: str | None) -> bool:
     """Detect common patterns that indicate the chosen app version is not
@@ -519,7 +525,12 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
         # Patch succeeded -> cleanup input and sign.
         input_apk.unlink(missing_ok=True)
 
-        signed_apk = Path(f"{app_name}-{arch}-{name}-v{version}.apk")
+        file_prefix = apk_file_prefix(app_name, source)
+        if file_prefix != app_name:
+            logging.info(
+                f"APK filename uses build_name {file_prefix!r} in place of {app_name!r}"
+            )
+        signed_apk = Path(f"{file_prefix}-{arch}-{name}-v{version}.apk")
 
         apksigner = utils.find_apksigner()
         if not apksigner:

@@ -207,17 +207,29 @@ jobs:
           
           python -m src
 
+      - name: Resolve APK filename prefix
+        id: apk-prefix
+        env:
+          APP_NAME: ${{ matrix.app_name }}
+          SOURCE: ${{ matrix.source }}
+        run: |
+          # build_name, when set, replaces app_name in the published filename.
+          PREFIX=$(python -c 'import os, sys; sys.path.insert(0, "scripts"); from record_build import apk_file_prefix; print(apk_file_prefix(os.environ["APP_NAME"], os.environ["SOURCE"]))')
+          echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+          echo "APK filename prefix: $PREFIX"
+
       - name: Record Build Outputs
         if: always()
         env:
           APP_NAME: ${{ matrix.app_name }}
           SOURCE: ${{ matrix.source }}
+          APK_PREFIX: ${{ steps.apk-prefix.outputs.prefix }}
         run: |
           mkdir -p build_records
           # Record every produced APK so manifest can map (app, source, arch) -> filename.
-          # Scope the glob to this app: patch sources also unpack tool APKs
+          # Scope the glob to this build: patch sources also unpack tool APKs
           # (e.g. hush-unpacker-*.apk) into the same directory.
-          for apk in "${APP_NAME}"-*.apk; do
+          for apk in "${APK_PREFIX}"-*.apk; do
             [ -e "$apk" ] || continue
             # record_build.py now detects arch from filename automatically
             APK_PATH="$apk" python scripts/record_build.py || true
@@ -229,7 +241,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: apk-${{ matrix.app_name }}-${{ matrix.source }}
-          path: "${{ matrix.app_name }}-*.apk"
+          path: "${{ steps.apk-prefix.outputs.prefix }}-*.apk"
           if-no-files-found: ignore
 
       - name: Upload Build Records
