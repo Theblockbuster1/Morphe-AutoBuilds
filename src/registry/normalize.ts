@@ -397,8 +397,11 @@ export function parseCommunityStore(raw: unknown): Record<string, StoreApp> {
 /**
  * Bump when community patch parsing changes in a way a cached snapshot would
  * keep wrong. Sync treats a mismatch as "download and parse again".
+ *
+ * 3 — Codeberg and GitLab bundles keep their host on `repo`, so an auto-build
+ *     source file names `provider: codeberg` or `provider: gitlab`.
  */
-export const COMMUNITY_PARSER_REVISION = 2;
+export const COMMUNITY_PARSER_REVISION = 3;
 
 export function parseCommunityIndex(
   raw: unknown,

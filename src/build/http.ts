@@ -5,6 +5,7 @@ const REWRITES: [string, string][] = [
   ['https://github.com', '/proxy/github-login'],
   ['https://raw.githubusercontent.com', '/proxy/raw'],
   ['https://gitlab.com', '/proxy/gitlab'],
+  ['https://codeberg.org', '/proxy/codeberg'],
   ['https://morphe-patches.software', '/proxy/morphe'],
 ]
 

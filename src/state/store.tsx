@@ -29,7 +29,7 @@ import {
 } from '@/registry/cache';
 import { fetchPlayIcon } from '@/registry/playIcons';import { httpGet } from '@/registry/http';
 import { loadBundledSnapshot } from '@/registry/seed';
-import { defaultSources, makeCustomSource, resolveInput } from '@/registry/sources';
+import { defaultSources, makeCustomSource, resolveInput, sameRepository } from '@/registry/sources';
 import { syncRegistry, type SyncProgress } from '@/registry/sync';
 import type { PatchSource, RegistrySnapshot } from '@/registry/schema';
 
@@ -565,14 +565,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [filters.includeSystem, filters.includeSplits]);
 
   const sync = useCallback(
-    async ({ force = false }: { force?: boolean } = {}) => {
+    async ({ force = false, sources: listed = sources }: { force?: boolean; sources?: PatchSource[] } = {}) => {
       setSyncing(true);
       setError(null);
       log.info('sync', force ? 'Forced registry sync' : 'Registry sync');
 
       try {
         const report = await syncRegistry({
-          sources,
+          sources: listed,
           previous: snapshotRef.current,
           onProgress: setSyncProgress,
         });
@@ -632,8 +632,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         log.warn('sources', `Rejected source input "${input}": ${resolved.error}`);
         return { ok: false, message: resolved.error };
       }
-      if (sources.some((s) => s.repo && resolved.repo && s.repo === resolved.repo)) {
-        return { ok: false, message: `${resolved.repo} is already added.` };
+      if (sources.some((s) => s.repo && resolved.repo && sameRepository(s.repo, resolved.repo))) {
+        return { ok: false, message: `${resolved.displayName} is already added.` };
       }
 
       // Probe the candidates before committing, so a typo produces an error
@@ -650,8 +650,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await kvSet(SOURCES_KEY, next);
       log.info('sources', `Added ${source.name}`, { url: probe.url, version: probe.version });
 
-      // Pull it straight away so the user sees patches immediately.
-      void sync({ force: true });
+      // Pass the list we just saved. `sync` still closes over the previous
+      // render, and waiting for that render would fetch without the new source.
+      void sync({ force: true, sources: next });
       return { ok: true, message: `${source.name} added.` };
     },
     [sources, sync],
@@ -663,7 +664,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSources(next);
       await kvSet(SOURCES_KEY, next);
       log.info('sources', `Removed source ${id}`);
-      void sync({ force: true });
+      void sync({ force: true, sources: next });
     },
     [sources, sync],
   );
@@ -675,7 +676,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await kvSet(SOURCES_KEY, next);
       const changed = next.find((s) => s.id === id);
       log.info('sources', `${changed?.name} ${changed?.enabled ? 'enabled' : 'disabled'}`);
-      void sync({ force: true });
+      void sync({ force: true, sources: next });
     },
     [sources, sync],
   );
@@ -915,12 +916,19 @@ async function probeSource(
       const response = await httpGet({ url, timeoutMs: 12_000 });
       if (!response.ok) continue;
 
-      const parsed = JSON.parse(response.body) as { version?: string; patches?: unknown[]; repo?: string };
+      const parsed = JSON.parse(response.body) as {
+        version?: string;
+        patches?: unknown[];
+        repo?: string;
+        download_url?: string;
+      };
       const hasPatches = Array.isArray(parsed.patches);
-      // The GitHub releases API is the last resort and answers with an object
-      // that has neither field; treat it as a manifest-only source.
-      const isReleaseApi = url.includes('api.github.com');
-      if (!hasPatches && !isReleaseApi && !parsed.repo) continue;
+      // A release manifest (patches-bundle.json) has a download URL and a version,
+      // and no patch list. The GitHub and Codeberg release APIs are the last
+      // resort and answer with neither a patch list nor that manifest.
+      const isManifest = typeof parsed.download_url === 'string' || typeof parsed.version === 'string';
+      const isReleaseApi = url.includes('api.github.com') || url.includes('codeberg.org/api/');
+      if (!hasPatches && !isReleaseApi && !parsed.repo && !isManifest) continue;
 
       return { ok: true, url, version: parsed.version ?? null };
     } catch {

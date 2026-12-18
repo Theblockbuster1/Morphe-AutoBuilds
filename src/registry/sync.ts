@@ -20,7 +20,7 @@ import {
 import { log } from '@/diagnostics/logger';
 import { getEtag, getLastModified, httpGet, mapWithConcurrency } from './http';
 import { readHttpCache, writeHttpCache, writeSnapshot } from './cache';
-import { OFFICIAL_REPO } from './sources';
+import { canonicalRepo, OFFICIAL_REPO } from './sources';
 
 /**
  * The sync pipeline: fetch -> parse -> normalise -> snapshot.
@@ -468,7 +468,7 @@ function communityBundleToEntry(
   return makeBundle({
     id: `community:${b.repo || index}`,
     sourceId: source.id,
-    repo: b.repo,
+    repo: canonicalRepo(b.source, b.repo),
     name: b.name || b.repo,
     author: b.author,
     avatarUrl: b.avatarUrl ?? null,
