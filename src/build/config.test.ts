@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildListTitle,
   draftFromSnapshot,
+  findSourceName,
   gitlabProjectChanges,
   packagesInAutoBuild,
   parseGitlabProject,
@@ -9,6 +10,7 @@ import {
   patchSelectionHighlight,
   planCommit,
   pushedPatchOverrides,
+  unifyDraftSources,
   renderDownload,
   renderPatchFile,
   renderSource,
@@ -237,6 +239,57 @@ describe('planCommit', () => {
     expect(changes.find((change) => change.path === 'patches/soundcloud-morphe-patches.txt')?.content).toBe(
       '+ Enable SoundCloud Go\n',
     )
+  })
+
+  it('keeps the release source when a dev build of the same repository is listed first', () => {
+    const loaded: RemoteSnapshot = {
+      ...snapshot,
+      patchList: [{ app_name: 'x-new', source: 'piko', build_name: 'x-twitter', extra: {} }],
+      archList: [{ app_name: 'x-new', source: 'piko', arches: ['arm64-v8a'], extra: {} }],
+      sources: {
+        'piko-dev': [
+          { name: 'piko-patches' },
+          { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' },
+          { user: 'crimera', repo: 'piko', tag: 'dev' },
+        ],
+        piko: [
+          { name: 'piko' },
+          { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' },
+          { user: 'crimera', repo: 'piko', tag: 'latest' },
+        ],
+      },
+      patchText: { 'patches/x-new-piko.txt': '+ NewX: Restore Twitter branding\n' },
+    }
+    const draft = draftFromSnapshot(loaded)
+    expect(draft.map((entry) => entry.sourceName)).toEqual(['piko'])
+    expect(unifyDraftSources(loaded, draft)).toBe(draft)
+    expect(findSourceName(loaded, 'crimera/piko')).toBe('piko')
+    expect(findSourceName(loaded, 'crimera/piko', 'dev')).toBe('piko-dev')
+    const renamed = draft.map((entry) => ({ ...entry, sourceName: 'piko-dev' }))
+    expect(unifyDraftSources(loaded, renamed).map((entry) => entry.sourceName)).toEqual(['piko'])
+    expect(planCommit(loaded, renamed)).toEqual([])
+  })
+
+  it('leaves an app that is already built from the dev source on that source', () => {
+    const loaded: RemoteSnapshot = {
+      ...snapshot,
+      patchList: [{ app_name: 'x-new', source: 'piko-dev', extra: {} }],
+      archList: [{ app_name: 'x-new', source: 'piko-dev', arches: ['arm64-v8a'], extra: {} }],
+      sources: {
+        'piko-dev': [
+          { name: 'piko-patches' },
+          { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' },
+          { user: 'crimera', repo: 'piko', tag: 'dev' },
+        ],
+        piko: [
+          { name: 'piko' },
+          { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' },
+          { user: 'crimera', repo: 'piko', tag: 'latest' },
+        ],
+      },
+      patchText: {},
+    }
+    expect(unifyDraftSources(loaded, draftFromSnapshot(loaded)).map((entry) => entry.sourceName)).toEqual(['piko-dev'])
   })
 
   it('deletes a patch file when the app leaves the build', () => {
