@@ -146,6 +146,52 @@ describe('planCommit', () => {
       content: null,
     })
   })
+
+  it('leaves an unchanged repository alone when patch files and arch rows do not round-trip', () => {
+    const loaded: RemoteSnapshot = {
+      ...snapshot,
+      patchList: [
+        { app_name: 'youtube-music', source: 'morphe', extra: {} },
+        { app_name: 'x-new', source: 'piko', build_name: 'x-twitter', extra: {} },
+      ],
+      archList: [
+        { app_name: 'youtube-music', source: 'morphe', arches: ['arm64-v8a'], extra: {} },
+        { app_name: 'x-new', source: 'piko-dev', arches: ['arm64-v8a'], extra: {} },
+      ],
+      patchText: {
+        'patches/youtube-music-morphe.txt': '-AddResourcesPatch\n',
+        'patches/x-new-piko.txt': '+ NewX: Restore Twitter branding\n',
+        'patches/orphan.txt': '- leave this file\n',
+      },
+    }
+    expect(planCommit(loaded, draftFromSnapshot(loaded))).toEqual([])
+  })
+
+  it('drops an app from the build without deleting patch files the build never listed', () => {
+    const loaded: RemoteSnapshot = {
+      ...snapshot,
+      patchList: [
+        { app_name: 'youtube-music', source: 'morphe', extra: {} },
+        { app_name: 'x-new', source: 'piko', build_name: 'x-twitter', extra: {} },
+      ],
+      archList: [
+        { app_name: 'youtube-music', source: 'morphe', arches: ['arm64-v8a'], extra: {} },
+        { app_name: 'x-new', source: 'piko-dev', arches: ['arm64-v8a'], extra: {} },
+      ],
+      patchText: {
+        'patches/youtube-music-morphe.txt': '-AddResourcesPatch\n',
+        'patches/x-new-piko.txt': '+ NewX: Restore Twitter branding\n',
+        'patches/orphan.txt': '- leave this file\n',
+      },
+    }
+    const draft = draftFromSnapshot(loaded).filter((entry) => entry.appName !== 'youtube-music')
+    const changes = planCommit(loaded, draft)
+    expect(changes.map((change) => change.path).sort()).toEqual(
+      ['arch-config.json', 'patch-config.json', 'patches/youtube-music-morphe.txt'].sort(),
+    )
+    expect(changes.find((change) => change.path === 'patches/youtube-music-morphe.txt')?.content).toBeNull()
+    expect(changes.find((change) => change.path === 'arch-config.json')?.content).toContain('piko-dev')
+  })
 })
 
 describe('buildListTitle', () => {
