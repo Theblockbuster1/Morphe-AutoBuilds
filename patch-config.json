@@ -1,13 +1,49 @@
 {
   "patch_list": [
-    { "app_name": "tiktok", "source": "icysymmetra"},
-    { "app_name": "youtube", "source": "morphe" },
-    { "app_name": "youtube-music", "source": "morphe" },
-    { "app_name": "reddit", "source": "morphe" },
-    { "app_name": "instagram", "source": "hushgram"},
-    { "app_name": "soundcloud", "source": "Hoo" },
-    { "app_name": "prime-video", "source": "Hoo" },
-    { "app_name": "proton-vpn", "source": "Hoo" },
-    { "app_name": "x-new", "source": "piko", "build_name": "x-twitter" }
+    {
+      "app_name": "tiktok",
+      "source": "icysymmetra"
+    },
+    {
+      "app_name": "youtube",
+      "source": "morphe"
+    },
+    {
+      "app_name": "youtube-music",
+      "source": "morphe"
+    },
+    {
+      "app_name": "reddit",
+      "source": "morphe"
+    },
+    {
+      "app_name": "instagram",
+      "source": "hushgram"
+    },
+    {
+      "app_name": "soundcloud",
+      "source": "Hoo"
+    },
+    {
+      "app_name": "prime-video",
+      "source": "Hoo"
+    },
+    {
+      "app_name": "proton-vpn",
+      "source": "Hoo"
+    },
+    {
+      "app_name": "x-new",
+      "source": "piko",
+      "build_name": "x-twitter"
+    },
+    {
+      "app_name": "brave",
+      "source": "heval"
+    },
+    {
+      "app_name": "linkedin",
+      "source": "fakh-patches"
+    }
   ]
 }

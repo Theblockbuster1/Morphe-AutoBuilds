@@ -2,46 +2,78 @@
   {
     "app_name": "tiktok",
     "source": "icysymmetra",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "youtube",
     "source": "morphe",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "youtube-music",
     "source": "morphe",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "reddit",
     "source": "morphe",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "instagram",
     "source": "hushgram",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "soundcloud",
     "source": "Hoo",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "prime-video",
     "source": "Hoo",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "proton-vpn",
     "source": "Hoo",
-    "arches": ["arm64-v8a"]
+    "arches": [
+      "arm64-v8a"
+    ]
   },
   {
     "app_name": "x-new",
-    "source": "piko-dev",
-    "arches": ["arm64-v8a"]
+    "source": "piko",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "brave",
+    "source": "heval",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "linkedin",
+    "source": "fakh-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
   }
 ]

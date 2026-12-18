@@ -1,6 +1,6 @@
 [
     {
-        "name": "morphe-patches"
+        "name": "Hoo"
     },
     {
         "user": "MorpheApp",
@@ -8,9 +8,9 @@
         "tag": "latest"
     },
     {
-        "provider": "codeberg",
         "user": "RookieZ",
         "repo": "campus-android-lab",
-        "tag": "latest"
+        "tag": "latest",
+        "provider": "codeberg"
     }
 ]

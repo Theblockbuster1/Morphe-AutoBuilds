@@ -1,0 +1,9 @@
+{
+    "org": "brave-software",
+    "name": "Brave",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.brave.browser",
+    "version": ""
+}

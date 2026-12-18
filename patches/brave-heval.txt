@@ -1,0 +1,9 @@
++ AMOLED black theme
++ Bookmark speed dial
++ Disable ads
++ Disable telemetry
++ Force copy and paste
++ Force picture-in-picture
++ Hide promotional prompts
++ Userscripts
++ Fullscreen mode

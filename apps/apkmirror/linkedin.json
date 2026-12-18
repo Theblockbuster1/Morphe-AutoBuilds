@@ -1,0 +1,9 @@
+{
+    "org": "linkedin",
+    "name": "LinkedIn",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.linkedin.android",
+    "version": ""
+}
