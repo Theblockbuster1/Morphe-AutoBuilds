@@ -65,6 +65,87 @@ export function overrideSummary(overrides: PatchOverride[]): string {
   return parts.join(', ')
 }
 
+/** A patch plus the defaults the selection is compared against. */
+export interface PatchSelectionPatch {
+  name: string
+  default: boolean
+  options: { key: string; defaultValue: unknown }[]
+}
+
+export function optionText(value: unknown): string {
+  if (value == null) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
+}
+
+/** One override when the selection leaves the patch default, otherwise nothing. */
+export function diffPatch(patch: PatchSelectionPatch, isIncluded: boolean, values: Record<string, string>): PatchOverride[] {
+  const changedOptions: Record<string, string> = {}
+  for (const option of patch.options) {
+    const value = (values[option.key] ?? '').trim()
+    const initial = optionText(option.defaultValue).trim()
+    if (value && value !== initial) changedOptions[option.key] = value
+  }
+  if (isIncluded === patch.default && Object.keys(changedOptions).length === 0) return []
+  return [{ name: patch.name, included: isIncluded, options: isIncluded ? changedOptions : {} }]
+}
+
+export function selectionOverride(
+  patch: PatchSelectionPatch,
+  isIncluded: boolean,
+  values: Record<string, string>,
+): PatchOverride | null {
+  return diffPatch(patch, isIncluded, values)[0] ?? null
+}
+
+export function samePatchOverride(a: PatchOverride | null | undefined, b: PatchOverride | null | undefined): boolean {
+  if (!a && !b) return true
+  if (!a || !b) return false
+  if (a.included !== b.included) return false
+  const keys = new Set([...Object.keys(a.options), ...Object.keys(b.options)])
+  for (const key of keys) {
+    if ((a.options[key] ?? '') !== (b.options[key] ?? '')) return false
+  }
+  return true
+}
+
+export interface PatchSelectionHighlight {
+  /** The selection is not the patch's published default. */
+  changed: boolean
+  /** The selection is not the override already stored in the repository. */
+  unpushed: boolean
+}
+
+/**
+ * Two independent marks for one patch row.
+ *
+ * `changed` follows the published default. `unpushed` follows the repository:
+ * with no snapshot, or no patch file for this source, the pushed override is
+ * empty, so any departure from the default is also unpushed.
+ */
+export function patchSelectionHighlight(
+  current: PatchOverride | null,
+  pushed: PatchOverride | null | undefined,
+): PatchSelectionHighlight {
+  return {
+    changed: current != null,
+    unpushed: !samePatchOverride(current, pushed ?? null),
+  }
+}
+
+/** Overrides already committed for this package and source. Empty when nothing is pushed. */
+export function pushedPatchOverrides(snapshot: RemoteSnapshot | null, packageName: string, bundleRepo: string): PatchOverride[] {
+  if (!snapshot || !packageName || !bundleRepo) return []
+  const repo = bundleRepo.toLowerCase()
+  const entry = draftFromSnapshot(snapshot).find((item) => {
+    if (item.packageName !== packageName) return false
+    const source = (item.sourceRepo ?? '').toLowerCase()
+    return source.length > 0 && repo.includes(source)
+  })
+  return entry?.overrides ?? []
+}
+
 export function parsePatchConfig(text: string): PatchListEntry[] {
   const data = JSON.parse(text) as { patch_list?: unknown[] } | unknown[]
   const list = Array.isArray(data) ? data : (data.patch_list ?? [])
