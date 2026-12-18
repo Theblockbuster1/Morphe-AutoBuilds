@@ -101,6 +101,8 @@ Define which applications the pipeline should attempt to build.
 
 ```
 
+Optional `build_name` replaces `app_name` in the published APK filename (`{build_name}-{arch}-{patch-name}-v{version}.apk`). The app is still downloaded, patched, and tracked as `app_name`.
+
 ### 2. Architecture Matrix (`arch-config.json`)
 
 Specify which CPU architectures to target for each application.

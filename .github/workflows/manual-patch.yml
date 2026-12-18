@@ -110,11 +110,24 @@ jobs:
           echo "🔧 Building ${{ inputs.app_name }} with ${{ inputs.source }} for ${{ inputs.architecture }} architecture..."
           python -m src
       
+      - name: Resolve APK filename prefix
+        id: apk-prefix
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          # build_name, when set, replaces app_name in the published filename.
+          PREFIX=$(python -c 'import os, sys; sys.path.insert(0, "scripts"); from record_build import apk_file_prefix; print(apk_file_prefix(os.environ["APP_NAME"], os.environ["SOURCE"]))')
+          echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+          echo "APK filename prefix: $PREFIX"
+
       - name: Find Built APK
         id: find-apk
+        env:
+          APK_PREFIX: ${{ steps.apk-prefix.outputs.prefix }}
         run: |
           # Find the built APK file(s)
-          apk_files=$(ls -1 "${{ inputs.app_name }}"-*.apk 2>/dev/null)
+          apk_files=$(ls -1 "${APK_PREFIX}"-*.apk 2>/dev/null)
           if [ -z "$apk_files" ]; then
             echo "❌ No APK files found"
             exit 1
@@ -137,7 +150,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: manual-apk-${{ inputs.app_name }}-${{ inputs.architecture }}
-          path: "${{ inputs.app_name }}-*.apk"
+          path: "${{ steps.apk-prefix.outputs.prefix }}-*.apk"
           if-no-files-found: ignore
       
       - name: Install Publisher Dependencies
@@ -155,7 +168,7 @@ jobs:
             exit 1
           fi
           mkdir -p ./release-apks
-          cp -f "${{ inputs.app_name }}"-*.apk ./release-apks/ 2>/dev/null || true
+          cp -f "${{ steps.apk-prefix.outputs.prefix }}"-*.apk ./release-apks/ 2>/dev/null || true
           python scripts/gitlab_publish_release.py \
             --apks-dir ./release-apks \
             --merge
@@ -182,7 +195,7 @@ jobs:
       - name: Publish Summary
         if: ${{ inputs.replace_in_release == true }}
         run: |
-          count=$(ls -1 "${{ inputs.app_name }}"-*.apk 2>/dev/null | wc -l)
+          count=$(ls -1 "${{ steps.apk-prefix.outputs.prefix }}"-*.apk 2>/dev/null | wc -l)
           echo "Published $count APK(s) to the release."
 
       - name: Cleanup Version Override

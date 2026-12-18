@@ -187,7 +187,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from src import utils as provider_utils
-from record_build import extract_version_from_filename
+from record_build import (
+    apk_file_prefix,
+    extract_version_from_filename,
+    is_app_build_output,
+)
 
 _repo_sig_cache: Dict[Tuple[str, str, str, str], str] = {}
 
@@ -859,31 +863,45 @@ def _is_unreliable_source_sig(sig: str) -> bool:
     )
 
 
-def _apk_belongs_to_app(apk_name: str, app: str) -> bool:
+def _apk_belongs_to_app(
+    apk_name: str,
+    app: str,
+    source: str = "",
+    config_path: Optional[Path] = None,
+) -> bool:
     """True when a manifest APK name is really this app's build output.
 
     Manifests written before the build-record fix can point at files that came
     with a patch source (e.g. ``hush-unpacker-0.25.0.apk`` recorded as Facebook's
     build) or at raw mirror downloads. Carrying those over would publish them as
     the app's update, so treat them as "no APK recorded" and rebuild instead.
+
+    A ``build_name`` in patch-config replaces ``app`` in the filename, so the
+    prefix check uses that name when ``source`` is known.
     """
-    if not apk_name or not app:
-        return False
-    return (
-        apk_name.lower().startswith(f"{app.lower()}-")
-        and extract_version_from_filename(apk_name) != ""
-    )
+    prefix = apk_file_prefix(app, source, config_path) if source else None
+    return is_app_build_output(apk_name, app, prefix)
 
 
-def _recover_apk_from_release(app: str, arch: str, existing_apks: List[str]) -> str:
-    a = (app or "").lower()
+def _recover_apk_from_release(
+    app: str,
+    arch: str,
+    existing_apks: List[str],
+    source: str = "",
+    config_path: Optional[Path] = None,
+) -> str:
+    prefixes: List[str] = []
+    for raw in (app, apk_file_prefix(app, source, config_path) if source else app):
+        label = (raw or "").lower()
+        if label and label not in prefixes:
+            prefixes.append(label)
     rarch = (arch or "").lower()
     candidates: List[str] = []
     for n in existing_apks:
         nl = (n or "").lower()
         if not nl.endswith(".apk"):
             continue
-        if not nl.startswith(f"{a}-{rarch}-"):
+        if not any(nl.startswith(f"{label}-{rarch}-") for label in prefixes):
             continue
         candidates.append(n)
     candidates.sort()
@@ -939,7 +957,7 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
         if old and old_src_sig and _is_unreliable_source_sig(cur_src_sig):
             cur_src_sig = old_src_sig
         carried_apk = (old or {}).get("apk", "")
-        if carried_apk and not _apk_belongs_to_app(carried_apk, app):
+        if carried_apk and not _apk_belongs_to_app(carried_apk, app, src):
             logging.warning(
                 f"  {app}/{src}: ignoring manifest APK {carried_apk!r}; it is not "
                 f"a build output of {app}"
@@ -951,7 +969,7 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
         old_built_ver = (old or {}).get("built_version", "")
         if old:
             if not carried_apk or carried_apk not in existing_apk_set:
-                recovered = _recover_apk_from_release(app, arch, existing_apks)
+                recovered = _recover_apk_from_release(app, arch, existing_apks, src)
                 if recovered:
                     carried_apk = recovered
                     # Recovered filename carries its own version; re-derive it

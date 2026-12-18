@@ -77,20 +77,52 @@ def extract_version_from_filename(apk_name: str) -> str:
     return matches[-1].group(1).strip()
 
 
-def is_app_build_output(apk_name: str, app: str) -> bool:
+def apk_file_prefix(app_name: str, source: str, config_path: Path | None = None) -> str:
+    """Prefix used in the published APK filename.
+
+    ``patch-config.json`` may set ``build_name`` on an app/source entry. When
+    it is non-empty, that string replaces ``app_name`` in the filename
+    (``{build_name}-{arch}-{patch-name}-v{version}.apk``). Downloads, patches,
+    and the manifest key still use ``app_name``.
+    """
+    app = (app_name or "").strip()
+    src = (source or "").strip()
+    path = config_path or Path("patch-config.json")
+    override = ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for entry in data.get("patch_list", []):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("app_name") == app and entry.get("source") == src:
+                override = str(entry.get("build_name") or "").strip()
+                break
+    except Exception:
+        override = ""
+    prefix = (override or app).replace("/", "-").replace("\\", "-").strip()
+    return prefix or app
+
+
+def is_app_build_output(apk_name: str, app: str, file_prefix: str | None = None) -> bool:
     """True when ``apk_name`` is a build output of ``app``.
 
-    The build writes ``{app}-{arch}-{name}-v{version}.apk`` (for example
-    ``instagram-arm64-v8a-piko-v430.0.0.53.80.apk``). Downloads that arrive with
-    a patch source, such as ``hush-unpacker-0.25.0.apk`` or a mirror's
+    The build writes ``{prefix}-{arch}-{name}-v{version}.apk`` (for example
+    ``instagram-arm64-v8a-piko-v430.0.0.53.80.apk``). ``prefix`` is ``app``
+    unless the patch config sets ``build_name``, in which case pass that as
+    ``file_prefix``. Downloads that arrive with a patch source, such as
+    ``hush-unpacker-0.25.0.apk`` or a mirror's
     ``google-news-5-172-0-1024046478.apk``, share the working directory but are
     not build outputs; recording them would publish a tool APK as the app's
     build and overwrite its manifest entry.
     """
     if not apk_name or not app:
         return False
+    label = app if file_prefix is None else file_prefix
+    label = (label or "").strip()
+    if not label:
+        return False
     return (
-        apk_name.lower().startswith(f"{app.lower()}-")
+        apk_name.lower().startswith(f"{label.lower()}-")
         and extract_version_from_filename(apk_name) != ""
     )
 
@@ -106,8 +138,9 @@ def main() -> int:
         return 0
 
     apk_name = Path(apk_path).name if apk_path else ""
+    file_prefix = apk_file_prefix(app, src)
 
-    if apk_name and not is_app_build_output(apk_name, app):
+    if apk_name and not is_app_build_output(apk_name, app, file_prefix):
         print(f"Skipping {apk_name!r}: not an output of the {app} build")
         return 0
 
