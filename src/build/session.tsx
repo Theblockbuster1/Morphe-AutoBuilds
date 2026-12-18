@@ -36,7 +36,7 @@ import {
   type RepoChoice,
 } from './github'
 import type { DraftEntry, FileChange, RemoteSnapshot } from './model'
-import { draftFromSnapshot, gitlabProjectChanges, planCommit } from './config'
+import { draftFromSnapshot, gitlabProjectChanges, planCommit, unifyDraftSources } from './config'
 import {
   createProjectAccessToken,
   createReleaseProject,
@@ -153,9 +153,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const draftKey = repo ? `morphe.autobuilds.draft.${repo}` : LOCAL_DRAFT_KEY
 
   const rememberDraft = useCallback((next: DraftEntry[]) => {
-    setDraft(next)
+    const unified = unifyDraftSources(snapshotRef.current, next)
+    setDraft(unified)
     try {
-      localStorage.setItem(draftKey, JSON.stringify(next))
+      localStorage.setItem(draftKey, JSON.stringify(unified))
     } catch {
       // The in-memory draft still works for this session.
     }
@@ -176,7 +177,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const raw = localStorage.getItem(key)
       if (raw) {
-        setDraft(JSON.parse(raw) as DraftEntry[])
+        const parsed = JSON.parse(raw) as DraftEntry[]
+        const unified = unifyDraftSources(snapshotRef.current, parsed)
+        setDraft(unified)
+        if (unified !== parsed) {
+          try {
+            localStorage.setItem(key, JSON.stringify(unified))
+          } catch {
+            // The corrected draft is still in memory for this session.
+          }
+        }
         return
       }
     } catch {

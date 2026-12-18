@@ -1,5 +1,5 @@
 import type { BundleEntry } from '@/registry/schema'
-import { findSourceName, slugify, uniqueSlug } from './config'
+import { canonicalSourceName, findSourceName, slugify, uniqueSlug } from './config'
 import type { DraftEntry, Host, RemoteSnapshot } from './model'
 
 export function cleanRepo(repo: string): string {
@@ -30,10 +30,29 @@ export function sourceIdentity(
     const known = findSourceName(snapshot, sourceRepo)
     if (known) return { sourceName: known, sourceRepo, sourceHost, cli }
   }
+  if (sourceRepo) {
+    const shared = draft.filter((entry) => entry.sourceRepo && sameRepo(entry.sourceRepo, sourceRepo))
+    if (shared.length > 0) {
+      return {
+        sourceName: canonicalSourceName(
+          sourceRepo,
+          shared.map((entry) => entry.sourceName),
+          snapshot,
+        ),
+        sourceRepo,
+        sourceHost,
+        cli,
+      }
+    }
+  }
   const used = new Set<string>([...Object.keys(snapshot?.sources ?? {}), ...draft.map((entry) => entry.sourceName)])
   for (const entry of draft) {
     if (entry.packageName === packageName) used.delete(entry.sourceName)
   }
   const base = bundle.sourceId === 'official' ? 'morphe' : slugify(sourceRepo?.split('/').pop() || bundle.name)
   return { sourceName: uniqueSlug(base, used), sourceRepo, sourceHost, cli }
+}
+
+function sameRepo(a: string, b: string): boolean {
+  return cleanRepo(a).toLowerCase() === cleanRepo(b).toLowerCase()
 }

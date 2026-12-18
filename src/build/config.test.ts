@@ -209,6 +209,36 @@ describe('planCommit', () => {
     expect(changes.find((change) => change.path === 'patches/discord-hush.txt')?.content).toBe('- Hide ads\n')
   })
 
+  it('writes one source file when several apps use the same repository', () => {
+    const hoodles = 'hoo-dles/morphe-patches'
+    const app = (packageName: string, appName: string, sourceName: string) => ({
+      packageName,
+      appName,
+      displayName: appName,
+      sourceName,
+      sourceRepo: hoodles,
+      sourceHost: 'github' as const,
+      cli: 'morphe' as const,
+      arches: ['arm64-v8a' as const],
+      overrides:
+        appName === 'soundcloud' ? [{ name: 'Enable SoundCloud Go', included: true, options: {} }] : [],
+      newDownload: null,
+    })
+    const changes = planCommit(snapshot, [
+      ...draftFromSnapshot(snapshot),
+      app('com.soundcloud.android', 'soundcloud', 'morphe-patches'),
+      app('com.amazon.avod.thirdpartyclient', 'prime', 'morphe-patches-2'),
+      app('com.linkedin.android', 'linkedin', 'morphe-patches-3'),
+    ])
+    expect(changes.filter((change) => change.path.startsWith('sources/')).map((change) => change.path)).toEqual([
+      'sources/morphe-patches.json',
+    ])
+    expect(changes.some((change) => change.path.includes('morphe-patches-2') || change.path.includes('morphe-patches-3'))).toBe(false)
+    expect(changes.find((change) => change.path === 'patches/soundcloud-morphe-patches.txt')?.content).toBe(
+      '+ Enable SoundCloud Go\n',
+    )
+  })
+
   it('deletes a patch file when the app leaves the build', () => {
     const changes = planCommit(snapshot, [])
     expect(changes.find((change) => change.path === 'patches/youtube-morphe.txt')).toEqual({
