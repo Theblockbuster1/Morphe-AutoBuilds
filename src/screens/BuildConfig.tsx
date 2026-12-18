@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useStore } from '@/state/store'
-import { Badge, Button, Card, Chip, Switch, TextField } from '@/ui/primitives'
-import { groupsFor } from '@/build/groups'
+import { Badge, Button, Card, Chip, IconButton, SearchBar, Switch, TextField } from '@/ui/primitives'
+import { emptyPatchListMessage, groupsFor, patchMatchesList, type PatchListFilter } from '@/build/groups'
 import {
   diffPatch,
   optionText,
@@ -42,6 +42,8 @@ export function BuildConfig({ packageName, label }: { packageName: string; label
   const [options, setOptions] = useState<Record<string, Record<string, string>>>({})
   const [download, setDownload] = useState<DownloadDraft>(existing?.newDownload ?? blankDownload(packageName, label))
   const [message, setMessage] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [patchFilter, setPatchFilter] = useState<PatchListFilter>('all')
 
   const groupKey = groups.map((group) => group.bundle.id).join('|')
   useEffect(() => {
@@ -50,8 +52,12 @@ export function BuildConfig({ packageName, label }: { packageName: string; label
   }, [groupKey, existing?.sourceRepo, groups])
 
   const active = groups.find((group) => group.bundle.id === bundleId) ?? null
-  const patchKey = active?.patches.map((patch) => patch.id).join('|') ?? ''
-  const baseline = useMemo(() => patchBaseline(active, existing), [patchKey, active, existing])
+  const selectedPatches = useMemo(() => (active ? [...active.patches, ...active.universal] : []), [active])
+  const patchKey = selectedPatches.map((patch) => patch.id).join('|')
+  const baseline = useMemo(
+    () => patchBaseline(selectedPatches, active?.bundle.repo ?? '', existing),
+    [patchKey, selectedPatches, active?.bundle.repo, existing],
+  )
   const pushed = useMemo(() => {
     const overrides = pushedPatchOverrides(session.snapshot, packageName, active?.bundle.repo ?? '')
     return new Map(overrides.map((item) => [item.name, item]))
@@ -90,7 +96,7 @@ export function BuildConfig({ packageName, label }: { packageName: string; label
       setMessage('APKMirror downloads need the organisation slug from the site URL.')
       return
     }
-    const overrides: PatchOverride[] = active.patches.flatMap((patch) => {
+    const overrides: PatchOverride[] = selectedPatches.flatMap((patch) => {
       const selection = patchSelection(patch, baseline, included, options)
       return diffPatch(patch, selection.included, selection.options)
     })
@@ -150,65 +156,25 @@ export function BuildConfig({ packageName, label }: { packageName: string; label
           </div>
 
           {active && (
-            <div className="mt-4">
-              <p className="md-label-large text-on-surface">Patches</p>
-              <div className="mb-2 mt-2 flex flex-wrap gap-2">
-                <Badge tone="primary">Changed from default</Badge>
-                <Badge tone="tertiary">Unpushed</Badge>
-              </div>
-              <div className="flex flex-col gap-2">
-                {active.patches.map((patch) => {
-                  const selection = patchSelection(patch, baseline, included, options)
-                  const highlight = patchSelectionHighlight(selection.override, pushed.get(patch.name))
-                  return (
-                    <Card key={patch.id} variant="outlined" className="relative p-3" style={patchHighlightStyle(highlight.changed, highlight.unpushed)}>
-                      {highlight.changed && highlight.unpushed && (
-                        <span aria-hidden className="absolute bottom-3 left-1.5 top-3 w-1.5 rounded-full bg-primary" />
-                      )}
-                      <div className="flex items-start gap-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="md-title-small text-on-surface">{patch.name}</p>
-                          {(highlight.changed || highlight.unpushed) && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {highlight.changed && <Badge tone="primary">Changed</Badge>}
-                              {highlight.unpushed && (
-                                <span className="md-label-medium inline-flex items-center rounded-full bg-tertiary px-2.5 py-1 text-on-tertiary">
-                                  Unpushed
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          {patch.description && <p className="md-body-small mt-1 text-on-surface-variant">{patch.description}</p>}
-                        </div>
-                        <Switch
-                          checked={selection.included}
-                          label={patch.name}
-                          onCheckedChange={(checked) => setIncluded((current) => ({ ...current, [patch.name]: checked }))}
-                        />
-                      </div>
-                      {selection.included && patch.options.length > 0 && (
-                        <div className="mt-3 flex flex-col gap-2">
-                          {patch.options.map((option) => (
-                            <TextField
-                              key={option.key}
-                              label={option.title || option.key}
-                              value={selection.options[option.key] ?? ''}
-                              helper={option.description || option.key}
-                              onChange={(event) =>
-                                setOptions((current) => ({
-                                  ...current,
-                                  [patch.name]: { ...current[patch.name], [option.key]: event.target.value },
-                                }))
-                              }
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </Card>
-                  )
-                })}
-              </div>
-            </div>
+            <PatchBrowser
+              appPatches={active.patches}
+              universalPatches={active.universal}
+              query={query}
+              onQuery={setQuery}
+              filter={patchFilter}
+              onFilter={setPatchFilter}
+              baseline={baseline}
+              included={included}
+              options={options}
+              pushed={pushed}
+              onIncluded={(name, checked) => setIncluded((current) => ({ ...current, [name]: checked }))}
+              onOption={(name, key, value) =>
+                setOptions((current) => ({
+                  ...current,
+                  [name]: { ...current[name], [key]: value },
+                }))
+              }
+            />
           )}
 
           <div className="mt-4">
@@ -271,15 +237,11 @@ interface PatchBaseline {
   options: Record<string, Record<string, string>>
 }
 
-function patchBaseline(
-  active: { bundle: { repo: string }; patches: PatchEntry[] } | null,
-  existing: DraftEntry | null,
-): PatchBaseline {
+function patchBaseline(patches: PatchEntry[], bundleRepo: string, existing: DraftEntry | null): PatchBaseline {
   const included: Record<string, boolean> = {}
   const options: Record<string, Record<string, string>> = {}
-  if (!active) return { included, options }
-  const same = existing && active.bundle.repo.toLowerCase().includes((existing.sourceRepo ?? '').toLowerCase())
-  for (const patch of active.patches) {
+  const same = existing && bundleRepo.toLowerCase().includes((existing.sourceRepo ?? '').toLowerCase())
+  for (const patch of patches) {
     const saved = same ? existing?.overrides.find((item) => item.name === patch.name) : undefined
     included[patch.name] = saved ? saved.included : patch.default
     options[patch.name] = {}
@@ -311,4 +273,187 @@ function patchHighlightStyle(changed: boolean, unpushed: boolean): CSSProperties
     backgroundColor: unpushed ? 'var(--md-sys-color-tertiary-container)' : 'var(--md-sys-color-primary-container)',
     paddingLeft: changed && unpushed ? '1.35rem' : undefined,
   }
+}
+
+const PATCH_FILTERS: { id: PatchListFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'on', label: 'On' },
+  { id: 'off', label: 'Off' },
+  { id: 'changed', label: 'Changed' },
+  { id: 'unpushed', label: 'Unpushed' },
+]
+
+function PatchBrowser({
+  appPatches,
+  universalPatches,
+  query,
+  onQuery,
+  filter,
+  onFilter,
+  baseline,
+  included,
+  options,
+  pushed,
+  onIncluded,
+  onOption,
+}: {
+  appPatches: PatchEntry[]
+  universalPatches: PatchEntry[]
+  query: string
+  onQuery: (value: string) => void
+  filter: PatchListFilter
+  onFilter: (filter: PatchListFilter) => void
+  baseline: PatchBaseline
+  included: Record<string, boolean>
+  options: Record<string, Record<string, string>>
+  pushed: Map<string, PatchOverride>
+  onIncluded: (name: string, checked: boolean) => void
+  onOption: (name: string, key: string, value: string) => void
+}) {
+  const filtering = query.trim() !== '' || filter !== 'all'
+  const keep = (patch: PatchEntry) => {
+    const selection = patchSelection(patch, baseline, included, options)
+    const highlight = patchSelectionHighlight(selection.override, pushed.get(patch.name))
+    return patchMatchesList(patch, query, filter, {
+      included: selection.included,
+      changed: highlight.changed,
+      unpushed: highlight.unpushed,
+    })
+  }
+  const appVisible = appPatches.filter(keep)
+  const universalVisible = universalPatches.filter(keep)
+  const cardProps = { baseline, included, options, pushed, onIncluded, onOption }
+
+  return (
+    <div className="mt-4">
+      <p className="md-label-large text-on-surface">Patches</p>
+      <SearchBar
+        className="mt-2"
+        placeholder="Search patches"
+        value={query}
+        onChange={onQuery}
+        trailing={query ? <IconButton icon="close" label="Clear search" size={24} onClick={() => onQuery('')} /> : undefined}
+      />
+      <div className="mb-2 mt-2 flex flex-wrap gap-2">
+        {PATCH_FILTERS.map((item) => (
+          <Chip key={item.id} selected={filter === item.id} onClick={() => onFilter(item.id)}>
+            {item.label}
+          </Chip>
+        ))}
+      </div>
+      <div className="mb-2 flex flex-wrap gap-2">
+        <Badge tone="primary">Changed from default</Badge>
+        <Badge tone="tertiary">Unpushed</Badge>
+      </div>
+      {appVisible.length === 0 && universalVisible.length === 0 ? (
+        <p className="md-body-medium text-on-surface-variant">{emptyPatchListMessage(query, filter)}</p>
+      ) : (
+        <>
+          <PatchSection title="App-specific" shown={appVisible.length} total={appPatches.length} filtering={filtering}>
+            {appVisible.map((patch) => (
+              <PatchCard key={patch.id} patch={patch} {...cardProps} />
+            ))}
+          </PatchSection>
+          <PatchSection
+            title="Universal"
+            hint="These apply to any app from this source."
+            shown={universalVisible.length}
+            total={universalPatches.length}
+            filtering={filtering}
+          >
+            {universalVisible.map((patch) => (
+              <PatchCard key={patch.id} patch={patch} {...cardProps} />
+            ))}
+          </PatchSection>
+        </>
+      )}
+    </div>
+  )
+}
+
+function PatchSection({
+  title,
+  hint,
+  shown,
+  total,
+  filtering,
+  children,
+}: {
+  title: string
+  hint?: string
+  shown: number
+  total: number
+  filtering: boolean
+  children: ReactNode
+}) {
+  if (shown === 0) return null
+  const count = filtering && shown !== total ? `${shown} of ${total}` : String(shown)
+  return (
+    <div className="mt-4">
+      <p className="md-title-small text-on-surface">
+        {title}
+        <span className="text-on-surface-variant"> · {count}</span>
+      </p>
+      {hint && <p className="md-body-small mt-1 text-on-surface-variant">{hint}</p>}
+      <div className="mt-2 flex flex-col gap-2">{children}</div>
+    </div>
+  )
+}
+
+function PatchCard({
+  patch,
+  baseline,
+  included,
+  options,
+  pushed,
+  onIncluded,
+  onOption,
+}: {
+  patch: PatchEntry
+  baseline: PatchBaseline
+  included: Record<string, boolean>
+  options: Record<string, Record<string, string>>
+  pushed: Map<string, PatchOverride>
+  onIncluded: (name: string, checked: boolean) => void
+  onOption: (name: string, key: string, value: string) => void
+}) {
+  const selection = patchSelection(patch, baseline, included, options)
+  const highlight = patchSelectionHighlight(selection.override, pushed.get(patch.name))
+  return (
+    <Card variant="outlined" className="relative p-3" style={patchHighlightStyle(highlight.changed, highlight.unpushed)}>
+      {highlight.changed && highlight.unpushed && (
+        <span aria-hidden className="absolute bottom-3 left-1.5 top-3 w-1.5 rounded-full bg-primary" />
+      )}
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="md-title-small text-on-surface">{patch.name}</p>
+          {(highlight.changed || highlight.unpushed) && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {highlight.changed && <Badge tone="primary">Changed</Badge>}
+              {highlight.unpushed && (
+                <span className="md-label-medium inline-flex items-center rounded-full bg-tertiary px-2.5 py-1 text-on-tertiary">
+                  Unpushed
+                </span>
+              )}
+            </div>
+          )}
+          {patch.description && <p className="md-body-small mt-1 text-on-surface-variant">{patch.description}</p>}
+        </div>
+        <Switch checked={selection.included} label={patch.name} onCheckedChange={(checked) => onIncluded(patch.name, checked)} />
+      </div>
+      {selection.included && patch.options.length > 0 && (
+        <div className="mt-3 flex flex-col gap-2">
+          {patch.options.map((option) => (
+            <TextField
+              key={option.key}
+              label={option.title || option.key}
+              value={selection.options[option.key] ?? ''}
+              helper={option.description || option.key}
+              onChange={(event) => onOption(patch.name, option.key, event.target.value)}
+            />
+          ))}
+        </div>
+      )}
+    </Card>
+  )
 }

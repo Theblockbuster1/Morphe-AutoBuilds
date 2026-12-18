@@ -503,6 +503,13 @@
     color: var(--md-sys-color-on-surface);
   }
 
+  /* The bar supplies its own clear button. The native search glyph would sit beside it. */
+  .md-search-bar input[type='search']::-webkit-search-cancel-button,
+  .md-search-bar input[type='search']::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
   /*
    * M3 navigation bar.
    *
