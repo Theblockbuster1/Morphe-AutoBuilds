@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="assets/icon.png" width="160" alt="AutoBuilds icon" />
-
 # 🔧 Automated Android Build Pipeline
 
 [![Daily Build](https://img.shields.io/github/actions/workflow/status/RookieEnough/Morphe-AutoBuilds/patch.yml?label=Daily%20Build&style=for-the-badge&color=2ea44f)](https://github.com/RookieEnough/Morphe-AutoBuilds/actions/workflows/patch.yml)
