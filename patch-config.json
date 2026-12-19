@@ -34,16 +34,20 @@
       "source": "fakh-patches"
     },
     {
-      "app_name": "soundcloud",
-      "source": "morphe-patches"
-    },
-    {
       "app_name": "prime-video",
       "source": "morphe-patches"
     },
     {
       "app_name": "proton-vpn",
       "source": "morphe-patches"
+    },
+    {
+      "app_name": "soundcloud",
+      "source": "morphe-patches"
+    },
+    {
+      "app_name": "block-blast",
+      "source": "noams"
     }
   ]
 }

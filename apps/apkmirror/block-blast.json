@@ -1,0 +1,9 @@
+{
+    "org": "hungrystudio",
+    "name": "Block Blast!",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.block.juggle",
+    "version": ""
+}

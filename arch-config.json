@@ -75,5 +75,12 @@
     "arches": [
       "arm64-v8a"
     ]
+  },
+  {
+    "app_name": "block-blast",
+    "source": "noams",
+    "arches": [
+      "arm64-v8a"
+    ]
   }
 ]
