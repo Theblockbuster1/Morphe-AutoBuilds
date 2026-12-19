@@ -1,0 +1,15 @@
+[
+    {
+        "name": "penguin-patches"
+    },
+    {
+        "user": "MorpheApp",
+        "repo": "morphe-cli",
+        "tag": "latest"
+    },
+    {
+        "user": "pengusto",
+        "repo": "penguin-patches",
+        "tag": "latest"
+    }
+]

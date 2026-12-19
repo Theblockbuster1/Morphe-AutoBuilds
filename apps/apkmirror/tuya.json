@@ -1,0 +1,9 @@
+{
+    "org": "tuya-inc",
+    "name": "Tuya",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.tuya.smart",
+    "version": ""
+}

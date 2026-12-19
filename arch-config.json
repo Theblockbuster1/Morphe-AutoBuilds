@@ -82,5 +82,40 @@
     "arches": [
       "arm64-v8a"
     ]
+  },
+  {
+    "app_name": "tuya",
+    "source": "fakh-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "finamp",
+    "source": "penguin-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "fruit-ninja",
+    "source": "okish-morphe-patches",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "subway-surf",
+    "source": "morphe-patches-2",
+    "arches": [
+      "arm64-v8a"
+    ]
+  },
+  {
+    "app_name": "chess",
+    "source": "hyzor",
+    "arches": [
+      "arm64-v8a"
+    ]
   }
 ]

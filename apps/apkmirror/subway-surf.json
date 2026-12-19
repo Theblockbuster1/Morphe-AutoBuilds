@@ -1,0 +1,9 @@
+{
+    "org": "sybo-games",
+    "name": "Subway Surfers",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.kiloo.subwaysurf",
+    "version": ""
+}

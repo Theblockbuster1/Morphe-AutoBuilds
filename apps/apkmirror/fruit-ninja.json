@@ -1,0 +1,9 @@
+{
+    "org": "halfbrick-studios",
+    "name": "Fruit Ninja",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.halfbrick.fruitninjafree",
+    "version": ""
+}

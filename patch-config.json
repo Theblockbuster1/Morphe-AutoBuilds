@@ -48,6 +48,26 @@
     {
       "app_name": "block-blast",
       "source": "noams"
+    },
+    {
+      "app_name": "tuya",
+      "source": "fakh-patches"
+    },
+    {
+      "app_name": "finamp",
+      "source": "penguin-patches"
+    },
+    {
+      "app_name": "fruit-ninja",
+      "source": "okish-morphe-patches"
+    },
+    {
+      "app_name": "subway-surf",
+      "source": "morphe-patches-2"
+    },
+    {
+      "app_name": "chess",
+      "source": "hyzor"
     }
   ]
 }
