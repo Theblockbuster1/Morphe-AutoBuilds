@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { resolveInput } from '@/registry/sources';
+import { isBareRepo, resolveInput } from '@/registry/sources';
 import { useStore } from '@/state/store';
 import { Icon } from '@/ui/icons';
 import { Scaffold, SectionHeader, TopAppBar } from '@/ui/layout';
@@ -452,7 +452,9 @@ function AddSourceSheet({
           error={error ?? (value.trim() && resolved?.error ? resolved.error : null)}
           helper={
             resolved && !resolved.error
-              ? `Will try: ${resolved.candidates[0]}`
+              ? isBareRepo(value)
+                ? 'Will try GitHub, then Codeberg, then GitLab.'
+                : `Will try: ${resolved.candidates[0]}`
               : 'GitHub, GitLab, or Codeberg repository, or a direct link to a patch index.'
           }
           onChange={(event) => {

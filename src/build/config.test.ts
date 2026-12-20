@@ -10,6 +10,7 @@ import {
   patchSelectionHighlight,
   planCommit,
   pushedPatchOverrides,
+  sourceFileNeedsUpdate,
   unifyDraftSources,
   renderDownload,
   renderPatchFile,
@@ -124,6 +125,78 @@ describe('source and download documents', () => {
     const doc = JSON.parse(text) as { provider?: string; repo?: string; user?: string }[]
     expect(doc[1]).toMatchObject({ user: 'MorpheApp', repo: 'morphe-cli' })
     expect(doc[2]).toMatchObject({ provider: 'codeberg', user: 'RookieZ', repo: 'campus-android-lab' })
+  })
+
+  it('rewrites an existing source file when the host was stored as GitHub', () => {
+    const loaded: RemoteSnapshot = {
+      fullName: 'sample/Morphe-AutoBuilds',
+      branch: 'main',
+      isPrivate: false,
+      patchList: [{ app_name: 'soundcloud', source: 'morphe-patches', extra: {} }],
+      archList: [{ app_name: 'soundcloud', source: 'morphe-patches', arches: ['arm64-v8a'], extra: {} }],
+      sources: {
+        'morphe-patches': [
+          { name: 'morphe-patches' },
+          { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' },
+          { user: 'hoodles', repo: 'morphe-patches', tag: 'dev' },
+        ],
+      },
+      sourceText: {},
+      patchText: {},
+      appFiles: [
+        {
+          path: 'apps/apkmirror/soundcloud.json',
+          mirror: 'apkmirror',
+          appName: 'soundcloud',
+          packageName: 'com.soundcloud.android',
+        },
+      ],
+      workflowYml: '',
+      workflowFiles: {},
+      workflows: [],
+      runs: [],
+    }
+    const draft = draftFromSnapshot(loaded).map((item) => ({ ...item, sourceHost: 'codeberg' as const }))
+    expect(sourceFileNeedsUpdate(loaded.sources['morphe-patches'], draft[0])).toBe(true)
+    const changes = planCommit(loaded, draft)
+    const source = changes.find((change) => change.path === 'sources/morphe-patches.json')
+    expect(source?.content).toContain('"provider": "codeberg"')
+    expect(source?.content).toContain('"tag": "dev"')
+    expect(planCommit(loaded, draftFromSnapshot(loaded)).some((change) => change.path === 'sources/morphe-patches.json')).toBe(
+      false,
+    )
+  })
+
+  it('leaves a correctly configured Codeberg source file unchanged', () => {
+    const loaded: RemoteSnapshot = {
+      fullName: 'sample/Morphe-AutoBuilds',
+      branch: 'main',
+      isPrivate: false,
+      patchList: [{ app_name: 'soundcloud', source: 'morphe-patches', extra: {} }],
+      archList: [{ app_name: 'soundcloud', source: 'morphe-patches', arches: ['arm64-v8a'], extra: {} }],
+      sources: {
+        'morphe-patches': [
+          { name: 'morphe-patches' },
+          { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' },
+          { user: 'hoodles', repo: 'morphe-patches', tag: 'latest', provider: 'codeberg' },
+        ],
+      },
+      sourceText: {},
+      patchText: {},
+      appFiles: [
+        {
+          path: 'apps/apkmirror/soundcloud.json',
+          mirror: 'apkmirror',
+          appName: 'soundcloud',
+          packageName: 'com.soundcloud.android',
+        },
+      ],
+      workflowYml: '',
+      workflowFiles: {},
+      workflows: [],
+      runs: [],
+    }
+    expect(planCommit(loaded, draftFromSnapshot(loaded))).toEqual([])
   })
 
   it('writes mirror fields the downloaders already read', () => {

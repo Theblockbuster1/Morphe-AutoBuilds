@@ -4,7 +4,7 @@ import { sourceIdentity } from '@/build/source'
 import type { DraftEntry } from '@/build/model'
 import type { PatchSource } from './schema'
 import { convert } from './sync'
-import { addSourceDeepLink, canonicalRepo, resolveInput, sameRepository } from './sources'
+import { addSourceDeepLink, bareRepoFallbacks, canonicalRepo, resolveInput, sameRepository } from './sources'
 
 const community: PatchSource = {
   id: 'community',
@@ -58,6 +58,15 @@ describe('resolveInput', () => {
     const resolved = resolveInput('crimera/piko')
     expect(resolved.repo).toBe('crimera/piko')
     expect(resolved.candidates[0]).toBe('https://raw.githubusercontent.com/crimera/piko/main/patches-list.json')
+  })
+
+  it('falls back from a bare owner/repo to Codeberg and GitLab', () => {
+    const fallbacks = bareRepoFallbacks('hoodles/morphe-patches')
+    expect(fallbacks.map((item) => item.repo)).toEqual([
+      'https://codeberg.org/hoodles/morphe-patches',
+      'https://gitlab.com/hoodles/morphe-patches',
+    ])
+    expect(bareRepoFallbacks('https://codeberg.org/hoodles/morphe-patches')).toEqual([])
   })
 
   it('stores a GitLab URL with its host, including a nested project', () => {

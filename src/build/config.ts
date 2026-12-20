@@ -203,21 +203,33 @@ export function renderArchConfig(entries: ArchEntry[]): string {
   )}\n`
 }
 
-export function renderSource(entry: DraftEntry): string {
+export function renderSource(entry: DraftEntry, tag = 'latest'): string {
+  const releaseTag = tag.trim() || 'latest'
   const cli =
     entry.cli === 'revanced'
       ? { user: 'revanced', repo: 'revanced-cli', tag: 'latest' }
       : { user: 'MorpheApp', repo: 'morphe-cli', tag: 'latest' }
   if (entry.sourceHost === 'gitlab') {
     return pretty(
-      [{ name: entry.sourceName }, cli, { provider: 'gitlab', project: entry.sourceRepo ?? '', tag: 'latest' }],
+      [{ name: entry.sourceName }, cli, { provider: 'gitlab', project: entry.sourceRepo ?? '', tag: releaseTag }],
       4,
     )
   }
   const [user = '', repo = ''] = (entry.sourceRepo ?? '').split('/')
-  const patch: Record<string, string> = { user, repo, tag: 'latest' }
+  const patch: Record<string, string> = { user, repo, tag: releaseTag }
   if (entry.sourceHost === 'codeberg') patch.provider = 'codeberg'
   return pretty([{ name: entry.sourceName }, cli, patch], 4)
+}
+
+/** True when the committed source file names a different host, repo, or CLI. */
+export function sourceFileNeedsUpdate(doc: unknown, entry: DraftEntry): boolean {
+  const parsed = repoFromSource(doc)
+  if (!parsed || !entry.sourceRepo) return true
+  return (
+    parsed.host !== entry.sourceHost ||
+    normalizeRepo(parsed.repo) !== normalizeRepo(entry.sourceRepo) ||
+    parsed.cli !== entry.cli
+  )
 }
 
 export function renderDownload(download: DownloadDraft): string {
@@ -501,10 +513,12 @@ export function planCommit(snapshot: RemoteSnapshot, draft: DraftEntry[]): FileC
       }
     }
 
-    if (!snapshot.sources[entry.sourceName] && entry.sourceRepo) {
+    if (entry.sourceRepo) {
       const sourcePath = `sources/${entry.sourceName}.json`
-      if (!changes.some((change) => change.path === sourcePath)) {
-        changes.push({ path: sourcePath, content: renderSource(entry) })
+      const existing = snapshot.sources[entry.sourceName]
+      if (!changes.some((change) => change.path === sourcePath) && (!existing || sourceFileNeedsUpdate(existing, entry))) {
+        const tag = existing ? (repoFromSource(existing)?.tag ?? 'latest') : 'latest'
+        changes.push({ path: sourcePath, content: renderSource(entry, tag) })
       }
     }
 

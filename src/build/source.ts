@@ -56,3 +56,35 @@ export function sourceIdentity(
 function sameRepo(a: string, b: string): boolean {
   return cleanRepo(a).toLowerCase() === cleanRepo(b).toLowerCase()
 }
+
+/**
+ * Copy the host the patch index already knows onto a draft that still says GitHub.
+ *
+ * Auto-build source files written before Codeberg and GitLab were recorded omit
+ * `provider`, so loading the repository treats those apps as GitHub. The
+ * community index and a Codeberg URL keep the real host, and that host has to
+ * win or the next push writes the GitHub default again.
+ *
+ * An explicit Codeberg or GitLab draft is left alone when the index only has a
+ * bare `owner/repo`.
+ */
+export function reconcileDraftHosts(draft: DraftEntry[], bundles: { repo: string }[]): DraftEntry[] {
+  const hosts = new Map<string, Host>()
+  for (const bundle of bundles) {
+    if (!bundle.repo) continue
+    const key = cleanRepo(bundle.repo).toLowerCase()
+    const host = hostFor(bundle.repo)
+    const previous = hosts.get(key)
+    if (!previous || previous === 'github') hosts.set(key, host)
+  }
+  let changed = false
+  const next = draft.map((entry) => {
+    if (!entry.sourceRepo) return entry
+    const host = hosts.get(cleanRepo(entry.sourceRepo).toLowerCase())
+    if (!host || host === entry.sourceHost) return entry
+    if (entry.sourceHost !== 'github' && host === 'github') return entry
+    changed = true
+    return { ...entry, sourceHost: host }
+  })
+  return changed ? next : draft
+}

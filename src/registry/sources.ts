@@ -129,6 +129,24 @@ export interface ResolvedInput {
 
 const REPO_PATTERN = /^[\w.-]+\/[\w.-]+$/;
 
+/** True for a bare `owner/repo`, which does not name GitHub, GitLab, or Codeberg. */
+export function isBareRepo(input: string): boolean {
+  return REPO_PATTERN.test(input.trim());
+}
+
+/**
+ * Hosts to try after GitHub misses a bare `owner/repo`.
+ *
+ * Morphe Manager treats that form as GitHub. Patch authors also publish the
+ * same path on Codeberg or GitLab, and those repositories 404 on GitHub, so a
+ * miss has to keep looking instead of giving up.
+ */
+export function bareRepoFallbacks(input: string): ResolvedInput[] {
+  const raw = input.trim();
+  if (!isBareRepo(raw)) return [];
+  return [resolveInput(`codeberg.org/${raw}`), resolveInput(`gitlab.com/${raw}`)];
+}
+
 /**
  * Accepts what Morphe Manager accepts, because a user who has a working source
  * in one app should not have to translate it for the other:
