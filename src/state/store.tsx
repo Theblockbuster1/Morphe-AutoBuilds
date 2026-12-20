@@ -29,7 +29,7 @@ import {
 } from '@/registry/cache';
 import { fetchPlayIcon } from '@/registry/playIcons';import { httpGet } from '@/registry/http';
 import { loadBundledSnapshot } from '@/registry/seed';
-import { defaultSources, makeCustomSource, resolveInput, sameRepository } from '@/registry/sources';
+import { bareRepoFallbacks, defaultSources, makeCustomSource, resolveInput, sameRepository } from '@/registry/sources';
 import { syncRegistry, type SyncProgress } from '@/registry/sync';
 import type { PatchSource, RegistrySnapshot } from '@/registry/schema';
 
@@ -632,19 +632,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         log.warn('sources', `Rejected source input "${input}": ${resolved.error}`);
         return { ok: false, message: resolved.error };
       }
-      if (sources.some((s) => s.repo && resolved.repo && sameRepository(s.repo, resolved.repo))) {
-        return { ok: false, message: `${resolved.displayName} is already added.` };
-      }
 
       // Probe the candidates before committing, so a typo produces an error
       // message instead of a permanently broken row in the source list.
-      const probe = await probeSource(resolved.candidates);
+      let chosen = resolved;
+      let probe = await probeSource(chosen.candidates);
+      if (!probe.ok) {
+        for (const fallback of bareRepoFallbacks(input)) {
+          const fallbackProbe = await probeSource(fallback.candidates);
+          if (!fallbackProbe.ok) continue;
+          chosen = fallback;
+          probe = fallbackProbe;
+          break;
+        }
+      }
       if (!probe.ok) {
         log.warn('sources', `Could not resolve ${resolved.displayName}`, probe.tried);
         return { ok: false, message: probe.message };
       }
+      if (sources.some((s) => s.repo && chosen.repo && sameRepository(s.repo, chosen.repo))) {
+        return { ok: false, message: `${chosen.displayName} is already added.` };
+      }
 
-      const source = makeCustomSource(resolved, probe.url);
+      const source = makeCustomSource(chosen, probe.url);
       const next = [...sources, source];
       setSources(next);
       await kvSet(SOURCES_KEY, next);

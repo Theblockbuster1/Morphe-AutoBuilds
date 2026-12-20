@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BundleEntry } from '@/registry/schema'
 import type { DraftEntry, RemoteSnapshot } from './model'
-import { hostFor, sourceIdentity } from './source'
+import { hostFor, reconcileDraftHosts, sourceIdentity } from './source'
 
 function entry(packageName: string, sourceName: string, sourceRepo: string): DraftEntry {
   return {
@@ -67,6 +67,19 @@ describe('sourceIdentity', () => {
       sourceRepo: 'hoodles/morphe-patches',
       sourceHost: 'codeberg',
     })
+  })
+
+  it('upgrades a GitHub draft when the index knows the repository is on Codeberg', () => {
+    const draft = [entry('com.soundcloud.android', 'morphe-patches', 'hoodles/morphe-patches')]
+    const next = reconcileDraftHosts(draft, [{ repo: 'https://codeberg.org/hoodles/morphe-patches' }])
+    expect(next[0].sourceHost).toBe('codeberg')
+  })
+
+  it('keeps an explicit Codeberg host when the index only has a bare repository', () => {
+    const draft = [{ ...entry('com.soundcloud.android', 'morphe-patches', 'hoodles/morphe-patches'), sourceHost: 'codeberg' as const }]
+    const next = reconcileDraftHosts(draft, [{ repo: 'hoodles/morphe-patches' }])
+    expect(next).toBe(draft)
+    expect(next[0].sourceHost).toBe('codeberg')
   })
 
   it('numbers a different repository that would otherwise slug the same way', () => {

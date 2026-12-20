@@ -37,6 +37,7 @@ import {
 } from './github'
 import type { DraftEntry, FileChange, RemoteSnapshot } from './model'
 import { draftFromSnapshot, gitlabProjectChanges, planCommit, unifyDraftSources } from './config'
+import { reconcileDraftHosts } from './source'
 import {
   createProjectAccessToken,
   createReleaseProject,
@@ -91,6 +92,7 @@ interface SessionValue {
   selectRepo: (fullName: string) => Promise<void>
   forkRepo: () => Promise<void>
   saveEntry: (entry: DraftEntry) => void
+  reconcileHosts: (bundles: { repo: string }[]) => void
   removeEntry: (packageName: string) => void
   plannedChanges: () => FileChange[]
   push: (message: string) => Promise<void>
@@ -547,6 +549,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [draft, rememberDraft],
   )
 
+  const reconcileHosts = useCallback(
+    (bundles: { repo: string }[]) => {
+      setDraft((current) => {
+        const next = reconcileDraftHosts(current, bundles)
+        if (next === current) return current
+        const unified = unifyDraftSources(snapshotRef.current, next)
+        try {
+          localStorage.setItem(draftKey, JSON.stringify(unified))
+        } catch {
+          // The corrected draft is still in memory for this session.
+        }
+        return unified
+      })
+    },
+    [draftKey],
+  )
+
   const removeEntry = useCallback(
     (packageName: string) => {
       rememberDraft(draft.filter((item) => item.packageName !== packageName))
@@ -771,6 +790,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       selectRepo,
       forkRepo,
       saveEntry,
+      reconcileHosts,
       removeEntry,
       plannedChanges,
       push,
@@ -812,6 +832,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       selectRepo,
       forkRepo,
       saveEntry,
+      reconcileHosts,
       removeEntry,
       plannedChanges,
       push,

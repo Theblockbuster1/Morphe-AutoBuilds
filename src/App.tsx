@@ -85,6 +85,19 @@ export default function App() {
   );
 }
 
+function ReconcileDraftHosts() {
+  const session = useSession();
+  const { snapshot } = useStore();
+  const bundles = snapshot?.bundles;
+
+  useEffect(() => {
+    if (!bundles?.length) return;
+    session.reconcileHosts(bundles);
+  }, [bundles, session.draft, session.reconcileHosts, session.snapshot]);
+
+  return null;
+}
+
 function SyncQueuedPackages() {
   const session = useSession();
   const { setQueuedPackages } = useStore();
@@ -129,6 +142,7 @@ function Shell() {
 
   return (
     <div className="h-full">
+      <ReconcileDraftHosts />
       <SyncQueuedPackages />
       {/* Morphe Manager's soft colour fields, behind every screen. */}
       <div className="app-ambient" aria-hidden="true">
