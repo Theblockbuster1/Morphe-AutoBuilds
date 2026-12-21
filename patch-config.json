@@ -68,6 +68,10 @@
     {
       "app_name": "chess",
       "source": "hyzor"
+    },
+    {
+      "app_name": "facebook",
+      "source": "hushfacebook"
     }
   ]
 }
