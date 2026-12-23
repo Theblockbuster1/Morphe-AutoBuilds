@@ -1,0 +1,9 @@
+{
+    "org": "bitwarden-inc",
+    "name": "Bitwarden",
+    "type": "APK",
+    "arch": "universal",
+    "dpi": "nodpi",
+    "package": "com.x8bit.bitwarden",
+    "version": ""
+}
