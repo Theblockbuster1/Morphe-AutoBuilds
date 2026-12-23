@@ -4,6 +4,7 @@
 + Disable telemetry
 + Force copy and paste
 + Force picture-in-picture
-+ Hide promotional prompts
-+ Userscripts
 + Fullscreen mode
++ Hide promotional prompts
++ Strip tracking parameters
++ Userscripts

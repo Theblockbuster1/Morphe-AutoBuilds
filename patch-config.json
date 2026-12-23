@@ -26,10 +26,6 @@
       "build_name": "x-twitter"
     },
     {
-      "app_name": "brave",
-      "source": "heval"
-    },
-    {
       "app_name": "linkedin",
       "source": "fakh-patches"
     },
@@ -72,6 +68,10 @@
     {
       "app_name": "facebook",
       "source": "hushfacebook"
+    },
+    {
+      "app_name": "brave",
+      "source": "heval"
     }
   ]
 }
