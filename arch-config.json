@@ -124,12 +124,5 @@
     "arches": [
       "arm64-v8a"
     ]
-  },
-  {
-    "app_name": "bitwarden",
-    "source": "kanye-morphe-patches",
-    "arches": [
-      "arm64-v8a"
-    ]
   }
 ]

@@ -72,10 +72,6 @@
     {
       "app_name": "brave",
       "source": "heval"
-    },
-    {
-      "app_name": "bitwarden",
-      "source": "kanye-morphe-patches"
     }
   ]
 }
